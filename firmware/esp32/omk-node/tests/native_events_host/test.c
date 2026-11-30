@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "mesh_transport.c"
+void node_messages_handle_ble_list(const char *p,size_t n) { (void)p; (void)n; }
 static bool ble_root;
 static unsigned restart_calls;
 static esp_reset_reason_t reset_reason=ESP_RST_POWERON;
@@ -173,7 +174,8 @@ esp_err_t esp_mesh_send(const mesh_addr_t *to,const mesh_data_t *data,int flags,
     if ((!to || !sdk_root || (flags & MESH_DATA_TODS)) && data->tos != MESH_TOS_P2P)
         return ESP_ERR_MESH_ARGUMENT;
     assert(mesh_wire_decode(data->data,data->size,&sent_message));
-    if (sent_message.kind==MESH_MESSAGE_STATUS_RECEIPT || sent_message.kind==MESH_MESSAGE_CONFIG) {
+    if (sent_message.kind==MESH_MESSAGE_STATUS_RECEIPT || sent_message.kind==MESH_MESSAGE_CONFIG ||
+        sent_message.kind==MESH_MESSAGE_BLE_LIST) {
         assert(to && data->tos==MESH_TOS_DEF && flags==(MESH_DATA_P2P|MESH_DATA_NONBLOCK));
     } else assert(data->tos==MESH_TOS_P2P);
     /* NONBLOCK is not an SDK rejection for P2P: it is ignored. The same

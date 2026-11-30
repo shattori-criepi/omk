@@ -30,7 +30,7 @@ SwitchBot等は通常およそ10秒周期で受信できるため、30秒は1〜
 
 ## Gatewayでのsensor特定とrelay入力
 
-ESP32 NodeはGatewayの論理`sensor_id`を持たない。NodeはSwitchBotの機種判定、decode、`device_key`生成を行わず、manufacturer dataとfd3d service data、BLE address、RSSIをraw observationとしてrelayする。Gatewayがdirect BLEと同じ`switchbot.decode()`でphysical identityと`device_key`を決める。
+開発版のNative Mesh Nodeは、SwitchBot company ID 0x0969の先頭6バイト、取得できない場合はBDAでGatewayの有効登録一覧と照合する。照合後に最大16台を追跡し、同一BDAのmanufacturerとfd3d service断片を2秒以内で結合する。異なるBDAと物理IDの対応はmanufacturerで確認できた間だけ使う。機種の復号と論理IDへの対応付けはGatewayが担当する。
 
 ```text
 switchbot:<12桁lowercase hex>
@@ -48,6 +48,8 @@ NodeからGatewayへの入力は、通常のsensor topicではなく次の内部
 omk-relay/<relay_node_id>/ble/raw
 ```
 
+開発版はNative v2共通封筒と `relay_node_id` に `batch_v: 1` と `rows` を加える。各行は `[BDA, RSSI, age_ms, manufacturer_hex, service_hex]`。欠けたデータは空文字列とする。各Nodeは10秒ごとに最大1,024バイトの1パケットへ状態変化、同一状態の定期観測（60秒）、環境・電力の代表観測の順で収める。広告のない窓は送信しない。Gatewayは単発v1/v2にも対応する。以下は単発v1の例である。
+
 ```json
 {
   "protocol_version": 1,
@@ -61,7 +63,7 @@ omk-relay/<relay_node_id>/ble/raw
 
 `omk-relay/...`は`sensor-collector`と`harvest-uploader`が購読する`omk/#`の外に置く。したがって、Gatewayでsensorを特定する前のrelay入力はJSONL保存・Harvest集約へ入らない。
 
-GatewayのBLE Sensor Managerは既存registryで`device_key`に対応するsensorを特定する。登録済みかつenabledなenvironment、motion、contact、power sensorを、それぞれの通常topicへ再publishする。次は`switchbot:020000000001`を`th-001`へ対応付けるenvironmentの例である。`measured_at`にはNodeの時計ではなくGateway受信時刻を付与する。
+GatewayのBLE Sensor Managerは既存registryで`device_key`に対応するsensorを特定する。登録済みかつenabledなenvironment、motion、contact、power sensorを、それぞれの通常topicへ再publishする。次は`switchbot:020000000001`を`th-001`へ対応付けるenvironmentの例である。単発rawの `measured_at` はGateway受信時刻、バッチではその時刻から各行の `age_ms` を引いた近似値となる。鮮度判定は受信時刻を使う。Motion・Contact（Presenceを含む）は、中継Nodeに関係なく、直前に採用した観測より推定観測時刻が古い状態を破棄する。
 
 ```text
 omk/th-001/environment

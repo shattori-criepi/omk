@@ -181,7 +181,7 @@ static mesh_tx_pacing_t tx_pacing; /* mesh_sender only, never copied into task s
 static mesh_quality_t quality;
 /* Include kind 8/downlinks in physical serialization, not ordinary progress. */
 static bool sdk_busy, recovery_gate;
-enum { REPAIR_IDLE, REPAIR_QUIET, REPAIR_DISCONNECT, REPAIR_RESTORE, REPAIR_LINK, REPAIR_VERIFY, REPAIR_LATCHED };
+enum { REPAIR_IDLE, REPAIR_QUIET, REPAIR_DISCONNECT, REPAIR_RESTORE, REPAIR_LINK, REPAIR_VERIFY };
 /* MQTT owner only. No API or wait in the SDK event callback. */
 static struct {
     recovery_request_t request;
@@ -191,6 +191,9 @@ static struct {
     uint64_t deadline, retry_after, healthy_since;
     int32_t result;
 } repair;
+/* MQTT/recovery task owns this deadline. Leave the ordinary controller
+ * available while waiting after repeated RESTORE failures. */
+static uint64_t restore_due;
 static esp_netif_t *netif_sta;
 static char own_id[13];
 static uint8_t own_mac[6];
@@ -273,6 +276,7 @@ void mesh_transport_get_status(mesh_transport_status_t *status) {
     if (!status) return;
     portENTER_CRITICAL(&state_lock);
     *status = state.status;
+    status->link_epoch = state.session.epoch;
     status->started = state.session.started;
     status->parent_connected = state.session.parent_connected;
     status->is_root = state.session.is_root;
@@ -310,7 +314,8 @@ void mesh_transport_drop_pending(void) {
     xQueueReset(local_registration);
 }
 
-esp_err_t mesh_transport_publish(mesh_message_kind_t kind, const char *payload, size_t length) {
+static esp_err_t enqueue_publication(mesh_message_kind_t kind, const char *payload, size_t length,
+                                     const uint32_t *ble_epoch) {
     bool measurement=kind==MESH_MESSAGE_MEASUREMENT;
     if (!measurement) mesh_diag_request((unsigned)kind);
     if (!initialized) { if(measurement) ab_runtime_drop(); return ESP_ERR_INVALID_STATE; }
@@ -333,6 +338,11 @@ esp_err_t mesh_transport_publish(mesh_message_kind_t kind, const char *payload, 
     status_identity_t identity;
     bool status = kind == MESH_MESSAGE_NODE_STATUS && parse_status_identity(&record.message, &identity);
     portENTER_CRITICAL(&state_lock);
+    if (ble_epoch && (*ble_epoch != state.session.epoch || !state.session.started ||
+        !state.session.parent_connected || state.session.is_root || state.session.rootless)) {
+        portEXIT_CRITICAL(&state_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
     record.epoch = state.session.epoch;
     record.local_generation = state.local_generation;
     if (!measurement) {
@@ -372,6 +382,14 @@ esp_err_t mesh_transport_publish(mesh_message_kind_t kind, const char *payload, 
     if (!measurement) ++state.status.tx_accepted;
     portEXIT_CRITICAL(&state_lock);
     return ESP_OK;
+}
+
+esp_err_t mesh_transport_publish(mesh_message_kind_t kind, const char *payload, size_t length) {
+    return enqueue_publication(kind, payload, length, NULL);
+}
+
+esp_err_t mesh_transport_publish_ble_batch(const char *payload, size_t length, uint32_t epoch) {
+    return enqueue_publication(MESH_MESSAGE_BLE_RAW, payload, length, &epoch);
 }
 
 static bool root_ready(const transport_state_t *s) {
@@ -861,12 +879,27 @@ static void repair_start(const recovery_request_t *request) {
     portEXIT_CRITICAL(&state_lock);
 }
 static bool repair_tick(const mesh_quality_view_t *q) {
-    if(repair.phase==REPAIR_IDLE) return false;
+    if (repair.phase == REPAIR_IDLE) {
+        if (restore_due && now_ms() >= restore_due && snapshot().session.started) {
+            if (esp_mesh_get_self_organized()) restore_due = 0;
+            else {
+                portENTER_CRITICAL(&state_lock);
+                bool idle = !sdk_busy && !recovery_gate && !state.voting;
+                if (idle) recovery_gate = true;
+                portEXIT_CRITICAL(&state_lock);
+                if (idle) {
+                    esp_err_t err = esp_mesh_set_self_organized(true, false);
+                    restore_due = err == ESP_OK && esp_mesh_get_self_organized() ? 0 : now_ms()+300000;
+                    repair_release();
+                }
+            }
+        }
+        return false;
+    }
     uint64_t now=now_ms(); transport_state_t s=snapshot();
     bool root=esp_mesh_is_root();
     bool invalid=!s.session.started || root || s.session.is_root || s.voting ||
         s.local_generation!=repair.request.local_generation || s.status.root_change_count!=repair.root_changes;
-    if(repair.phase==REPAIR_LATCHED) return true; /* bounded restore failed: manual review, BLE/sensors continue */
     if(repair.phase==REPAIR_QUIET) {
         if(invalid || !recovery_valid(&repair.request)) { repair_end(PROBE_CANCELLED,ESP_ERR_INVALID_STATE); return true; }
         portENTER_CRITICAL(&state_lock); bool busy=sdk_busy; portEXIT_CRITICAL(&state_lock);
@@ -915,9 +948,9 @@ static bool repair_tick(const mesh_quality_view_t *q) {
         ++repair.restores;
         if(result!=ESP_OK || !esp_mesh_get_self_organized()) {
             if(repair.restores<3) { repair.retry_after=now+1000; return true; }
-            mesh_probe_recovery(PROBE_RESTORE_FAILED,result!=ESP_OK?result:ESP_FAIL,repair.subtree_nodes);
-            recovery_finished(&repair.request,result!=ESP_OK?result:ESP_FAIL);
-            repair_release(); repair.phase=REPAIR_LATCHED; return true;
+            restore_due = now + 300000;
+            repair_end(PROBE_RESTORE_FAILED, result != ESP_OK ? result : ESP_FAIL);
+            return true;
         }
         repair.self_disabled=false;
         s=snapshot(); root=esp_mesh_is_root();
@@ -1004,13 +1037,13 @@ static void mesh_receiver(void *arg) {
             mesh_diag_root(&record.message, DIAG_ROOT_RX);
         if (record.message.kind == MESH_MESSAGE_STATUS_RECEIPT) {
             if (!receive_status_receipt(&record.message, from.addr)) count_drop(true);
-        } else if (record.message.kind == MESH_MESSAGE_CONFIG) {
+        } else if (record.message.kind == MESH_MESSAGE_CONFIG || record.message.kind == MESH_MESSAGE_BLE_LIST) {
             if (view.session.is_root || !view.session.parent_connected || view.session.rootless ||
                 strcmp(record.message.node_id, own_id) || memcmp(from.addr, view.root_mac, 6)) {
                 count_drop(true);
                 continue;
             }
-            command.scan = scan_config(&record.message);
+            command.scan = record.message.kind == MESH_MESSAGE_CONFIG && scan_config(&record.message);
             command.message = record.message;
             command.queued_ms = record.queued_ms;
             command.epoch = view.session.epoch;
@@ -1033,7 +1066,7 @@ static esp_err_t send_message(const mesh_wire_message_t *message, const uint8_t 
      * ordinary traffic may probe/release active suppression. No SDK accounting. */
     if(measurement && tx_pacing.active) { ab_runtime_drop(); return ESP_ERR_INVALID_STATE; }
     bool receipt = message->kind == MESH_MESSAGE_STATUS_RECEIPT;
-    bool downlink = receipt || message->kind == MESH_MESSAGE_CONFIG;
+    bool downlink = receipt || message->kind == MESH_MESSAGE_CONFIG || message->kind == MESH_MESSAGE_BLE_LIST;
     uint64_t command_nonce=0;
     if (message->kind==MESH_MESSAGE_CONFIG && scan_config(message) &&
         !checked_root_scan_config(message,&command_nonce)) return ESP_ERR_INVALID_STATE;
@@ -1258,6 +1291,8 @@ static cJSON *parse_json(const mesh_wire_message_t *message) {
 }
 
 static bool valid_config(const mesh_wire_message_t *message) {
+    /* List contents and boot binding are validated atomically by the target. */
+    if (message->kind == MESH_MESSAGE_BLE_LIST) return true;
     cJSON *json = parse_json(message);
     if (!json) return false;
     const cJSON *version = cJSON_GetObjectItemCaseSensitive(json, "protocol_version");
@@ -1287,6 +1322,8 @@ static void application_control(void *arg) {
         if (command.scan) {
             scan_observe_topology();
             ab_runtime_command(command.message.payload,command.message.length,command.peer);
+        } else if (command.message.kind == MESH_MESSAGE_BLE_LIST) {
+            node_messages_handle_ble_list(command.message.payload, command.message.length);
         } else node_messages_handle_config(command.message.payload, command.message.length);
     }
 }
@@ -1356,7 +1393,7 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *event
         int result = mesh_wire_config_fragment(&context->assembler,
             event->topic, event->topic_len, event->data, event->data_len,
             event->total_data_len, event->current_data_offset);
-        if (context->assembler.scan && event->retain) { context->assembler.valid=false; break; }
+        if ((context->assembler.scan || context->assembler.message.kind == MESH_MESSAGE_BLE_LIST) && event->retain) { context->assembler.valid=false; break; }
         if (result < 0) count_drop(true);
         else if (result == 1) {
             control_t command = {
@@ -1917,7 +1954,8 @@ static void mqtt_bridge(void *arg) {
         if (context.client && view.session.mqtt_connected && view.subscribe_pending && mqtt_event_current(&context)) {
             int result = esp_mqtt_client_subscribe(context.client, "omk/node/+/registration/config", 1);
             int scan_result=esp_mqtt_client_subscribe(context.client,"omk/node/+/ble_scan/config",1);
-            if (result >= 0 && scan_result >= 0) {
+            int list_result = esp_mqtt_client_subscribe(context.client,"omk/node/+/ble_list/config",1);
+            if (result >= 0 && scan_result >= 0 && list_result >= 0) {
                 portENTER_CRITICAL(&state_lock);
                 if (state.session.epoch == context.epoch) state.subscribe_pending = false;
                 portEXIT_CRITICAL(&state_lock);

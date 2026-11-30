@@ -2,6 +2,12 @@
 
 AtomS3 Liteの開発版はNative ESP-WIFI-MESHでSEN66の計測とSwitchBot BLE中継を行います。非RootはBLE観測と計測をMeshで送り、Rootは自機の計測と子NodeのデータをGatewayのMQTTへ渡します。Rootは子NodeからのBLE観測を中継する間、自機のBLEスキャンを休止します。[通信方式と運用上の制約](../../../docs/decisions/esp-wifi-mesh-node-networking.md)
 
+## 開発版のBLE中継と再接続
+
+Gatewayは有効なSwitchBot物理IDをソートし、小文字12桁hexを連結したASCII列のCRC32をNodeの30秒heartbeat（`ble_digest`、未同期はnull）と照合します。変更・不一致時に `omk/node/<node_id>/ble_list/config` へ対象の `boot_id` と `ids` を1通送ります。登録一覧はRAMのみで64台まで、同時追跡は16台です。65台目の登録・有効化はGatewayがHTTP 400で拒否します。既存の登録情報が上限を超えている場合は警告を記録して配布を見送り、Nodeは直前の完全な一覧を使用します。初回同期前は中継を待ちます。
+
+親未接続・Root不在・投票中が連続30秒になるとスキャンを休止し、安定した接続が10秒続くと再開します。Rootのスキャンは常に休止します。切断・リンク世代変更では観測窓を破棄し、登録一覧は保持します。自己組織化の復元が続けて失敗した場合は通常のMesh復旧に戻り、必要なら5分後に復元を再試行します。[バッチ形式とGatewayの経路選択](../../../docs/decisions/ble-direct-relay-route-selection.md)
+
 ## 2026年11月の実機運用版
 
 | 項目 | 確認内容 |

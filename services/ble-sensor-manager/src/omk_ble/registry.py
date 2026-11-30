@@ -10,6 +10,8 @@ from pathlib import Path
 from .models import RegisteredSensor
 
 SENSOR_ID_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
+SWITCHBOT_KEY_RE = re.compile(r"switchbot:([0-9a-f]{12})")
+MAX_ENABLED_SWITCHBOT = 64
 LEGACY_MODEL_NAMES = {
     "meter": "temperature_humidity_sensor",
     "meter_plus": "temperature_humidity_sensor",
@@ -21,6 +23,17 @@ class RegistryError(ValueError):
     pass
 
 
+def enabled_switchbot_ids(sensors: list[RegisteredSensor]) -> set[str]:
+    return {match[1] for sensor in sensors if sensor.enabled and isinstance(sensor.device_key, str)
+            and (match := SWITCHBOT_KEY_RE.fullmatch(sensor.device_key))}
+
+
+def _check_activation(sensors: list[RegisteredSensor], sensor: RegisteredSensor) -> None:
+    if (sensor.enabled and SWITCHBOT_KEY_RE.fullmatch(sensor.device_key)
+            and len(enabled_switchbot_ids(sensors)) >= MAX_ENABLED_SWITCHBOT):
+        raise RegistryError(f"有効なSwitchBot機器は{MAX_ENABLED_SWITCHBOT}台まで登録できます")
+
+
 class SensorRegistry:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -30,6 +43,8 @@ class SensorRegistry:
             return []
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise RegistryError("sensor registry must be an object")
             sensors = data.get("sensors", [])
             if not isinstance(sensors, list):
                 raise RegistryError("sensors must be an array")
@@ -46,6 +61,7 @@ class SensorRegistry:
             raise RegistryError("this physical BLE device is already registered")
         if any(item.sensor_id == sensor.sensor_id for item in sensors):
             raise RegistryError("sensor_id is already in use")
+        _check_activation(sensors, sensor)
         self._write(sensors + [sensor])
         return sensor
 
@@ -76,6 +92,8 @@ class SensorRegistry:
             sensor_type=existing.sensor_type, vendor=existing.vendor, model=existing.model,
             location=location, display_name=display_name, enabled=enabled,
         )
+        if not existing.enabled:
+            _check_activation(sensors, updated)
         self._write([updated if sensor.device_key == device_key else sensor for sensor in sensors])
         return updated
 

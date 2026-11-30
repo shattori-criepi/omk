@@ -13,15 +13,43 @@ static void promote(void) {discovery_ble_set_mesh_role(true);}
 static void demote(void) {discovery_ble_set_mesh_role(false);tick();}
 int main(int argc,char **argv) {
  assert(argc==2);int c=atoi(argv[1]); ab_runtime_boot("020000000001","0123456789abcdef");
- if(c==0) {promote();ready();assert(starts==0);demote();event(ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT,0);tick();assert(starts==1);started();assert(accept_scan_result());}
+ if(c==0) {promote();ready();assert(starts==0);demote();event(ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT,0);tick();assert(starts==1);started();assert(ab_runtime_receiving());}
  if(c==1) {ready();started();observation();assert(observations==1);promote();tick();assert(stops==1);observation();assert(observations==1);stopped();demote();assert(starts==2);started();observation();assert(observations==2);}
- if(c==2) {ready();promote();tick();assert(stops==0);started();assert(stops==1);stopped();assert(!accept_scan_result());}
- if(c==3) {ready();started();promote();tick();demote();assert(starts==1);stopped();assert(starts==2);started();assert(accept_scan_result());}
+ if(c==2) {ready();promote();tick();assert(stops==0);started();assert(stops==1);stopped();assert(!ab_runtime_receiving());}
+ if(c==3) {ready();started();promote();tick();demote();assert(starts==1);stopped();assert(starts==2);started();assert(ab_runtime_receiving());}
  if(c==4) {ready();for(int i=0;i<20;i++)demote();assert(starts==1);started();for(int i=0;i<20;i++){promote();tick();}assert(stops==1);stopped();promote();tick();assert(stops==1);}
- if(c==5) {ready();promote();started();stopped();assert(!accept_scan_result());demote();started();assert(accept_scan_result());}
- if(c==6) {api_error=1;ready();for(int i=0;i<30;i++)tick();assert(starts==1);api_error=0;promote();demote();for(int i=0;i<30;i++)tick();assert(starts==1); /* Missing restore PARAM callback stays latched. */}
- if(c==7) {ready();event(ESP_GAP_BLE_SCAN_START_COMPLETE_EVT,1);tick();event(ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT,0);tick();assert(starts==2);event(ESP_GAP_BLE_SCAN_START_COMPLETE_EVT,1);for(int i=0;i<50;i++)tick();assert(starts==2);}
- if(c==8) {ready();started();promote();tick();event(ESP_GAP_BLE_SCAN_STOP_COMPLETE_EVT,1);for(int i=0;i<50;i++){promote();tick();}assert(stops==1);observation();assert(observations==0);}
- if(c==9) {api_hook=promote;ready();api_hook=NULL;assert(starts==1);started();assert(stops==1);stopped();assert(!accept_scan_result());}
+ if(c==5) {ready();promote();started();stopped();assert(!ab_runtime_receiving());demote();started();assert(ab_runtime_receiving());}
+ if(c==6) {
+     api_error=1;ready();tick();assert(starts==1);api_error=0;
+     for(int i=0;i<50;i++)tick();
+     assert(stops==1);stopped();assert(starts==2);started();assert(ab_runtime_receiving());
+ }
+ if(c==7) {
+     ready();event(ESP_GAP_BLE_SCAN_START_COMPLETE_EVT,ESP_BT_STATUS_FAIL);promote();tick();
+     for(int i=0;i<50;i++)tick();
+     assert(stops==1);
+     event(ESP_GAP_BLE_SCAN_STOP_COMPLETE_EVT,ESP_BT_STATUS_FAIL);tick();
+     ab_runtime_reported();
+     for(int i=0;i<200;i++)tick();
+     assert(stops==1 && starts==1 && !ab_runtime_report_due() && !ab_runtime_receiving());
+     demote();assert(starts==2);started();observation();assert(observations==1);
+ }
+ if(c==8) {
+     ready();started();promote();api_error=1;tick();tick();
+     assert(stops==1);ab_runtime_reported();
+     for(int i=0;i<105;i++)tick();
+     assert(stops==2 && !ab_runtime_report_due());observation();assert(!observations);
+     api_error=0;
+     tick();assert(stops==3);stopped();demote();started();observation();assert(observations==1);
+ }
+ if(c==9) {api_hook=promote;ready();api_hook=NULL;assert(starts==1);started();assert(stops==1);stopped();assert(!ab_runtime_receiving());}
+ if(c==10) {
+     assert(discovery_ble_start(1,1)==0);event(ESP_GAP_BLE_ADV_START_COMPLETE_EVT,0);tick();
+     event(ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT,ESP_BT_STATUS_FAIL);promote();tick();
+     for(int i=0;i<200;i++)tick();
+     assert(!stops && !starts && !ab_runtime_receiving());
+     demote();event(ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT,0);tick();assert(starts==1);
+     started();observation();assert(observations==1);
+ }
  assert(!adv_stops && !deinits);return 0;
 }

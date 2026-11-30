@@ -20,10 +20,11 @@ def messages_host(tmp_path_factory):
     cjson = BASE / "managed_components/espressif__cjson/cJSON"
     if not cjson.exists():
         cjson = Path(os.environ["OMK_TEST_CJSON_DIR"])
-    for name in ("native_restart.h", "ble_scan_runtime.h", "ble_scan_trial.h", "ble_scan_metrics.h", "discovery_ble.h", "node_messages.c", "node_messages.h", "mesh_diag.h", "sensor_drivers.c", "sensor_driver.h",
+    for name in ("switchbot_relay.h", "switchbot_relay.c", "native_restart.h", "ble_scan_runtime.h", "ble_scan_trial.h", "ble_scan_metrics.h", "discovery_ble.h", "node_messages.c", "node_messages.h", "mesh_diag.h", "sensor_drivers.c", "sensor_driver.h",
                  "sen66_sensor.h", "node_registration.h", "node_logical_id.h", "mesh_transport.h", "mesh_wire.h", "node_protocol.h"):
         shutil.copyfile(SOURCE / name, work / name)
     headers = {
+        "esp_rom_crc.h": "#include <zlib.h>\n#define esp_rom_crc32_le crc32\n",
         "esp_err.h": '''#pragma once
         typedef int esp_err_t;
         #define ESP_OK 0
@@ -74,7 +75,7 @@ def messages_host(tmp_path_factory):
     executable = work / "messages"
     subprocess.run([compiler, "-std=c11", "-DCJSON_NESTING_LIMIT=" + CJSON_LIMIT, "-pthread", "-fsanitize=undefined", "-fno-sanitize-recover=all",
                     "-I", str(work), "-I", str(cjson), str(work / "harness.c"),
-                    str(work / "sensor_drivers.c"),
+                    str(work / "sensor_drivers.c"), str(work / "switchbot_relay.c"), "-lz",
                     *[str(BASE/"src"/n) for n in ("ble_scan_trial.c","ble_scan_command.c","ble_scan_metrics.c","ble_scan_runtime.c")], str(cjson / "cJSON.c"), "-lm", "-o", str(executable)],
                    check=True, capture_output=True, text=True)
     return executable
@@ -109,16 +110,14 @@ def test_exact_native_schema_and_gateway_ingestion(messages_host):
     assert sample["meta"] == {"boot_id": sample["boot_id"], "seq": 42, "enqueue_seq": 1}
     assert sample["pm1_0_ug_m3"] is None and sample["nox_index"] is None
     assert sample["temperature_celsius"] == 23.5 and sample["co2_ppm"] == 600
-    assert ble["relay_node_id"] == ble["node_id"] and ble["ble_address"] == "020000000004"
-    assert ble["manufacturer_data"] == [{"company_id": 2409, "data": "020000000004f40304992c"}]
-    assert ble["service_data"] == [{"uuid": "0000fd3d-0000-1000-8000-00805f9b34fb", "data": "540064"}]
-    # Import the actual Gateway validator when its dependencies are provided.
+    assert ble["relay_node_id"] == ble["node_id"]
+    assert ble["batch_v"] == 1
+    assert ble["rows"] == [["020000000004", -42, 0, "020000000004f40304992c", "540064"]]
     from omk_ble.service import BleManager
-    parsed = BleManager._parse_relay_observation(ble, ble["node_id"])
-    assert parsed is not None and parsed[0] == "020000000004"
+    assert BleManager._parse_batch(ble["rows"])[0][1][0] == "020000000004"
 
 
-@pytest.mark.parametrize("mode", ["allocations", "invalid", "config", "nonblocking", "driver", "limits", "start", "invalid_registration", "message_errors"])
+@pytest.mark.parametrize("mode", ["allocations", "batch_limits", "invalid", "config", "nonblocking", "driver", "limits", "start", "invalid_registration", "message_errors"])
 def test_native_formatter_failure_and_control_contracts(messages_host, mode):
     run(messages_host, mode)
 
@@ -126,7 +125,7 @@ def test_native_formatter_failure_and_control_contracts(messages_host, mode):
 def test_diagnostics_fit_payload_at_maximum_values(messages_host):
     lines = run(messages_host, "diagnostic_limits").splitlines()
     state, registration = map(json.loads, lines)
-    assert len(lines[0].encode()) <= 900
+    assert len(lines[0].encode()) <= 924
     assert len(state["logical_id"]) == 48
     assert state["seq"] == state["revision"] == 0xffffffff
     for key in ("parent_disconnect_count", "root_change_count", "tx_dropped",
@@ -189,7 +188,7 @@ def test_diagnostic_heartbeat_preserves_gateway_revision_and_freshness(messages_
 
 def test_maximum_nullable_reason_can_be_longer_than_number(messages_host):
     lines = run(messages_host, "diagnostic_limits_null").splitlines()
-    assert len(lines[0].encode()) == 900
+    assert len(lines[0].encode()) == 918
     assert json.loads(lines[0])["last_disconnect_reason"] is None
 
 

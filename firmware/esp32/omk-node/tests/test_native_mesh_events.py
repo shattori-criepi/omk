@@ -72,7 +72,7 @@ void mesh_diag_root(const mesh_wire_message_t *m,unsigned stage) { assert(!m || 
     "v2_quiet_aged", "v2_quiet_parent", "v2_quiet_root", "v2_quiet_config", "v2_quiet_vote", "v2_gate_exclusion", "v2_busy_non_tx",
     "v2_busy", "v2_root_race", "v2_api_fail", "v2_root_during_cut", "v2_disconnect_missing",
     "v2_restore_failure", "v2_link_missing", "v2_verify_failure", "v2_m1", "v2_recovered",
-    "scan_pacing_active", "scan_pacing_baseline", "scan_schedule_reporting", "scan_topology_quiet", "scan_stale_topology", "scan_m1_recovery", "scan_runtime_resume", "scan_m1_ok", "scan_m1_error", "scan_m1_reject", "scan_m1_publish", "scan_m1_bridge", "scan_topic", "scan_nonce", "scan_nonce_race",
+    "scan_pacing_active", "scan_pacing_baseline", "scan_schedule_reporting", "scan_topology_quiet", "scan_stale_topology", "scan_m1_recovery", "scan_runtime_resume", "scan_m1_ok", "scan_m1_error", "scan_m1_reject", "scan_m1_publish", "scan_m1_bridge", "scan_topic", "scan_list_route", "scan_nonce", "scan_nonce_race",
     "lr2_observed_nomem", "lr2_observed_nomem_api_fail", "lr2_root_work", "lr2_blocked_return",
     "lr2_nomem", "lr2_success", "lr2_parent", "lr2_root", "lr2_config", "lr2_recovery", "lr2_tx_stall",
     "lr2_root_address", "lr2_root_learned", "lr2_rootless",

@@ -2,6 +2,7 @@
 #include "node_messages.h"
 #include "ble_scan_runtime.h"
 #include "discovery_ble.h"
+#include "switchbot_relay.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -22,6 +23,8 @@
 #include "node_protocol.h"
 #include "node_registration.h"
 #include "sen66_sensor.h"
+
+#define BLE_BATCH_INTERVAL_MS 10000U
 
 static const char *TAG = "node_messages";
 static char identity[13], boot_id[17];
@@ -148,6 +151,12 @@ static cJSON *heartbeat_record(void) {
         cJSON_AddNumberToObject(root, "mesh_rx_ok", mesh.mesh_rx_ok) &&
         cJSON_AddNumberToObject(root, "fmt_err", format_errors) &&
         cJSON_AddNumberToObject(root, "send_err", send_errors);
+    uint32_t digest;
+    if (complete) {
+        complete = switchbot_relay_digest(&digest)
+            ? cJSON_AddNumberToObject(root, "ble_digest", digest) != NULL
+            : cJSON_AddNullToObject(root, "ble_digest") != NULL;
+    }
     cJSON *recovery = complete ? cJSON_AddObjectToObject(root, "recovery") : NULL;
     complete = recovery &&
         cJSON_AddNumberToObject(recovery, "action", mesh.recovery_action) &&
@@ -181,6 +190,40 @@ static void send_scan_report(void) {
     else ab_runtime_drop();
     xSemaphoreGive(message_mutex);
 }
+/* State-task owned. Leave room for the closing array/object and terminator. */
+static void batch_tick(uint64_t now_ms) {
+    static uint64_t due;
+    static char payload[MESH_TRANSPORT_PAYLOAD_MAX + 1];
+    mesh_transport_status_t mesh;
+    mesh_transport_get_status(&mesh);
+    bool active = mesh.started && mesh.parent_connected && !mesh.is_root && !mesh.rootless;
+    switchbot_relay_link(active, mesh.link_epoch);
+    if (!active || !due) { due = now_ms + BLE_BATCH_INTERVAL_MS; return; }
+    if (now_ms < due) return;
+    due = now_ms + BLE_BATCH_INTERVAL_MS;
+    uint32_t revision = node_registration_get_revision(), before, after;
+    if (!switchbot_relay_digest(&before)) return;
+    int prefix = snprintf(payload, sizeof(payload),
+        "{\"protocol_version\":2,\"node_id\":\"%s\",\"boot_id\":\"%s\",\"seq\":%" PRIu32
+        ",\"revision\":%" PRIu32 ",\"relay_node_id\":\"%s\",\"batch_v\":1,\"rows\":[",
+        identity, boot_id, ble_seq + UINT32_C(1), revision, identity);
+    if (prefix > 0 && (size_t)prefix < sizeof(payload)-3) {
+        size_t length = switchbot_relay_collect(payload + prefix, sizeof(payload)-prefix-3, esp_timer_get_time());
+        if (!length || !publisher_enter()) return;
+        /* Formatting cannot stall SEN66. Revalidate both configurations
+         * before committing the batch under the existing publisher lock. */
+        if (revision == node_registration_get_revision() &&
+            switchbot_relay_digest(&after) && after == before) {
+            length += (size_t)prefix;
+            memcpy(payload + length, "]}", 3);
+            ++ble_seq;
+            if (mesh_transport_publish_ble_batch(payload, length+2, mesh.link_epoch) != ESP_OK)
+                count_message_error(&send_errors);
+        }
+        xSemaphoreGive(message_mutex);
+    }
+}
+
 static void state_task(void *arg) {
     (void)arg;
     uint64_t status_due=0;
@@ -190,6 +233,7 @@ static void state_task(void *arg) {
     for (;;) {
         uint64_t now=(uint64_t)esp_timer_get_time()/1000;
         discovery_ble_control_tick();
+        batch_tick(now);
         ab_event_t event;
         if(ab_runtime_event(&event)) mesh_diag_scan(event.ms,event.epoch,event.detail);
         if(notified || now>=status_due) { send_state(); status_due=now+30000; }
@@ -218,6 +262,21 @@ esp_err_t node_messages_start(void) {
         atomic_store(&ready, false); status_task = NULL; return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
+}
+void node_messages_handle_ble_list(const char *payload, size_t length) {
+    if (!atomic_load(&ready) || !payload || !length || length > MESH_TRANSPORT_PAYLOAD_MAX ||
+        memchr(payload, '\\', length)) return;
+    const char *end = NULL;
+    cJSON *root = cJSON_ParseWithLengthOpts(payload, length, &end, false);
+    const cJSON *boot = cJSON_GetObjectItemCaseSensitive(root, "boot_id");
+    const cJSON *ids = cJSON_GetObjectItemCaseSensitive(root, "ids");
+    if (end == payload + length && cJSON_IsObject(root) && cJSON_GetArraySize(root) == 2 &&
+        cJSON_IsString(boot) && strcmp(boot->valuestring, boot_id) == 0 && cJSON_IsString(ids) &&
+        xSemaphoreTake(message_mutex, portMAX_DELAY) == pdTRUE) {
+        switchbot_relay_apply(ids->valuestring);
+        xSemaphoreGive(message_mutex);
+    }
+    cJSON_Delete(root);
 }
 void node_messages_handle_config(const char *payload, size_t length) {
     if (!atomic_load(&ready) || !payload || !length || length > MESH_TRANSPORT_PAYLOAD_MAX) return;
@@ -291,48 +350,6 @@ esp_err_t node_messages_publish_sen66(const char *logical_id, const sen66_measur
     if (!node_logical_id_valid(logical_id) || !s) return ESP_ERR_INVALID_ARG;
     if (!publisher_enter()) return ESP_ERR_INVALID_STATE;
     esp_err_t err = publish_sen66(logical_id, s);
-    xSemaphoreGive(message_mutex);
-    return err;
-}
-static void hex_bytes(char *out, const uint8_t *data, size_t size) {
-    static const char digits[] = "0123456789abcdef";
-    for (size_t i = 0; i < size; ++i) { out[i*2] = digits[data[i] >> 4]; out[i*2+1] = digits[data[i] & 15]; }
-    out[size*2] = 0;
-}
-static cJSON *ble_record(const char *address, int rssi, const uint8_t *manufacturer,
-                         size_t manufacturer_length, const uint8_t *service, size_t service_length) {
-    cJSON *root = record(++ble_seq, node_registration_get_revision());
-    if (!root) return NULL;
-    char m[63], s[63]; hex_bytes(m, manufacturer, manufacturer_length); hex_bytes(s, service, service_length);
-    bool complete = cJSON_AddStringToObject(root, "relay_node_id", identity) &&
-        cJSON_AddStringToObject(root, "ble_address", address) && cJSON_AddNumberToObject(root, "rssi", rssi);
-    cJSON *md = complete ? cJSON_AddArrayToObject(root, "manufacturer_data") : NULL;
-    cJSON *sd = complete ? cJSON_AddArrayToObject(root, "service_data") : NULL;
-    complete = complete && md && sd;
-    if (complete && manufacturer_length) {
-        cJSON *entry = cJSON_CreateObject();
-        complete = entry && cJSON_AddNumberToObject(entry, "company_id", 2409) && cJSON_AddStringToObject(entry, "data", m);
-        if (complete) complete = append_item(md, entry);
-        else cJSON_Delete(entry);
-    }
-    if (complete && service_length) {
-        cJSON *entry = cJSON_CreateObject();
-        complete = entry && cJSON_AddStringToObject(entry, "uuid", "0000fd3d-0000-1000-8000-00805f9b34fb") &&
-            cJSON_AddStringToObject(entry, "data", s);
-        if (complete) complete = append_item(sd, entry);
-        else cJSON_Delete(entry);
-    }
-    if (!complete) { cJSON_Delete(root); return NULL; }
-    return root;
-}
-esp_err_t node_messages_publish_ble_relay(const char *relay_node_id, const char *address, int rssi,
-    const uint8_t *manufacturer, size_t manufacturer_length, const uint8_t *service, size_t service_length) {
-    if (!hex_identity(relay_node_id) || !hex_identity(address) || rssi < -127 || rssi > 20 ||
-        manufacturer_length > 31 || service_length > 31 || (!manufacturer_length && !service_length) ||
-        (manufacturer_length && !manufacturer) || (service_length && !service)) return ESP_ERR_INVALID_ARG;
-    if (!publisher_enter()) return ESP_ERR_INVALID_STATE;
-    esp_err_t err = strcmp(relay_node_id, identity) ? ESP_ERR_INVALID_ARG :
-        publish(MESH_MESSAGE_BLE_RAW, ble_record(address, rssi, manufacturer, manufacturer_length, service, service_length));
     xSemaphoreGive(message_mutex);
     return err;
 }
