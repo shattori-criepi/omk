@@ -43,12 +43,14 @@ WATERPROOF_RESERVED_INDEX = 11
 
 # Pi captures of the Motion Sensor manufacturer advertisement:
 # <physical id 6> <variable> <PIR status> <variable> <counter>. The official
-# Motion Sensor specification defines PIR state at status bit 6. The known
-# status structure has lower six bits 0x2c. Index 8 was initially observed as
-# zero, but varies in later captures, so it is not a classifier condition.
+# Motion Sensor specification defines PIR state at status bit 6. Published
+# pySwitchbot fixtures have status 0x1c/0x5c in the dark and 0x2c/0x6c in
+# the light: bits 4..5 vary with lighting and are not validity conditions.
+# Retain only the observed low-nibble layout check after model selection.
+# Index 8 also varies in captures and is not a classifier condition.
 MOTION_MANUFACTURER_LENGTH = 10
 MOTION_STATUS_INDEX = 7
-MOTION_STATUS_LOW_BITS = 0x2C
+MOTION_STATUS_LOW_BITS = 0x0C
 
 CONTACT_SERVICE_DEVICE_TYPE = 0x64
 CONTACT_MANUFACTURER_LENGTH = 13
@@ -237,7 +239,7 @@ def _decode_motion_manufacturer_data(data: bytes) -> tuple[str, str, dict[str, A
     if len(data) != MOTION_MANUFACTURER_LENGTH:
         return None
     status = data[MOTION_STATUS_INDEX]
-    if (status & 0x3F) != MOTION_STATUS_LOW_BITS:
+    if (status & 0x0F) != MOTION_STATUS_LOW_BITS:
         return None
     return "motion_sensor", "motion", {"motion_state": 1 if status & 0x40 else 0}
 
@@ -370,6 +372,9 @@ def _decode_selected(
                 return service_result
             return None
     if model == "motion_sensor":
+        # Keep the established manufacturer preference, including dark-state
+        # packets. Lighting must not force a fallback to a stale service state;
+        # the two fields do not provide comparable snapshot timestamps here.
         return manufacturer_result if manufacturer_result is not None else service_result
     if model == "temperature_humidity_sensor":
         return service_result if service_result is not None else manufacturer_result

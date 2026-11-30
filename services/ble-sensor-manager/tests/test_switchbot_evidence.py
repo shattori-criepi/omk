@@ -171,11 +171,16 @@ def test_motion_official_service_needs_no_manufacturer(status):
     assert result.values["motion_state"] == int(bool(status & 0x40))
 
 
-@pytest.mark.parametrize("status", [0x2C, 0x6C, 0xAC, 0xEC, 0x2D, 0xFF])
-def test_motion_manufacturer_status_boundaries(status):
+@pytest.mark.parametrize("status,expected", [
+    (0x1C, 0), (0x2C, 0), (0x5C, 1), (0x6C, 1),
+    (0x9C, 0), (0xAC, 0), (0xDC, 1), (0xEC, 1),
+    (0x1D, None), (0x2D, None), (0xFF, None),
+])
+def test_motion_manufacturer_status_boundaries(status, expected):
     result = packet(bytes([0x17, status, 0xDA, 0x59]).hex(), hint="motion_sensor")
-    if status & 0x3F == 0x2C:
+    if expected is not None:
         assert result.model == "motion_sensor"
+        assert result.values == {"motion_state": expected}
     else:
         unknown(result)
 
@@ -576,17 +581,45 @@ def test_motion_malformed_manufacturer_falls_back_to_valid_service_and_other_ser
     assert other.sensor_type == "unknown"
 
 
-def test_registered_motion_still_decodes_manufacturer_only_and_direct_relay_match(tmp_path):
+# Published pySwitchbot test_adv_parser.py Motion fixtures (MAC replaced by
+# fields()). Keep the observed sequence, status, counters and service bytes.
+# https://github.com/sblibs/pySwitchbot/blob/28daaddc24b62e5f98b1be54a62d059c760d5191/tests/test_adv_parser.py
+MOTION_OBSERVED_PACKETS = [
+    pytest.param("6a1c0066", "7300e2006601", 0, id="dark-clear"),
+    pytest.param("695c0038", "7340e2003801", 1, id="dark-motion"),
+    pytest.param("732c0467", "7300e2046702", 0, id="bright-clear"),
+    pytest.param("766c002c", "7340e2002c02", 1, id="bright-motion"),
+]
+
+
+@pytest.mark.parametrize("tail,service,expected", MOTION_OBSERVED_PACKETS)
+@pytest.mark.parametrize("service_form", ["absent", "matching", "opposite-state"])
+def test_motion_observed_lighting_preserves_manufacturer_state(tail, service, expected, service_form):
+    if service_form == "absent":
+        service = None
+    elif service_form == "opposite-state":
+        # Synthetic stale service snapshot: only invert its PIR state. The
+        # established manufacturer preference must also hold in the dark.
+        data = bytearray.fromhex(service)
+        data[1] ^= 0x40
+        service = data.hex()
+    result = packet(tail, service, hint="motion_sensor")
+    assert result.model == "motion_sensor"
+    assert result.values == {"motion_state": expected}
+
+
+@pytest.mark.parametrize("tail,service,expected", MOTION_OBSERVED_PACKETS)
+def test_registered_motion_still_decodes_manufacturer_only_and_direct_relay_match(tmp_path, tail, service, expected):
     registry = SensorRegistry(tmp_path / "sensors.json")
     registry.register(RegisteredSensor("switchbot:" + IDENTITY, "test-motion", "motion", "switchbot", "motion_sensor", "", "Test"))
-    md, sd = fields("376cda59", None)
-    direct = packet("376cda59", hint="motion_sensor")
-    assert direct.model == "motion_sensor" and direct.values == {"motion_state": 1}
+    md, sd = fields(tail, None)
+    direct = packet(tail, hint="motion_sensor")
+    assert direct.model == "motion_sensor" and direct.values == {"motion_state": expected}
     relay = sb.decode(*BleManager._parse_relay_observation(relay_json(md, sd), NODE), NOW, model_hint="motion_sensor")
     assert (relay.model, relay.values, relay.device_key) == (direct.model, direct.values, direct.device_key)
     manager = BleManager(registry)
     manager._on_detection(SimpleNamespace(address=ADDRESS), SimpleNamespace(rssi=-50, manufacturer_data=md, service_data=sd))
-    assert manager.registered_list()[0]["latest"]["values"] == {"motion_state": 1}
+    assert manager.registered_list()[0]["latest"]["values"] == {"motion_state": expected}
 
 
 def test_unconfirmed_options_include_unique_motion_manufacturer_only_form():
