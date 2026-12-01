@@ -48,5 +48,7 @@ esp_err_t mesh_transport_start(void);
 esp_err_t mesh_transport_publish(mesh_message_kind_t kind, const char *payload, size_t length);
 esp_err_t mesh_transport_publish_ble_batch(const char *payload, size_t length, uint32_t epoch);
 void mesh_transport_get_status(mesh_transport_status_t *status);
+/* Sample the AP associated with this status snapshot. Only writes on success. */
+bool mesh_transport_get_parent_rssi(const mesh_transport_status_t *status, int8_t *rssi_dbm);
 /* After applying a new registration revision, discard locally queued old data. */
 void mesh_transport_drop_pending(void);

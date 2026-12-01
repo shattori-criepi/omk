@@ -32,20 +32,54 @@ static void call_sensor_retry_blocked(void) {
     recovery_gate=false;
     for(uint64_t t=first+1000;t<=first+NATIVE_RECOVERY_TX_WINDOW_MS;t+=1000) {
         tx_tick(t,false,false);
-        unsigned attempts=t<first+cooldown ? 1 : t<first+2*cooldown ? 2 :
-                          t<first+NATIVE_RECOVERY_TX_WINDOW_MS ? 3 : 4;
+        unsigned attempts=1+(t-first)/cooldown;
         assert(tx_controller.tx_attempt_count==(attempts<3 ? attempts : 3));
         assert(state.status.recovery_requests==attempts);
         assert(reselect_calls==attempts-(unexecuted ? 1U : 0U));
         assert(!restart_calls && state.call_active);
         if(t==first+cooldown) {
-            /* Second selection came from the existing general TX_STALL path. */
-            assert(tx_controller.child_causes==REC_CHILD_TX_STALL);
+            assert(tx_controller.child_causes & REC_CHILD_TX_STALL);
         }
     }
 }
 
+static void call_after_exhausted_budget(void) {
+    native_recovery_t r;
+    native_recovery_init(&r, 30000);
+    native_recovery_input_t in = {
+        .started = true, .parent = true, .child_outage = true,
+        .child_outage_since_ms = 1000, .restart_allowed = true,
+    };
+    const uint64_t cooldown = 300000 + r.jitter_ms;
+    uint64_t now = in.child_outage_since_ms + 120000 + r.jitter_ms;
+    for (unsigned i = 0; i < NATIVE_RECOVERY_TX_ATTEMPTS; ++i, now += cooldown) {
+        assert(native_recovery_select(&r, now, &in) == REC_CHILD_RESELECT);
+        assert(r.child_causes == REC_CHILD_OUTAGE && r.mesh_after == now + cooldown);
+    }
+    assert(r.tx_attempt_count == NATIVE_RECOVERY_TX_ATTEMPTS);
+    assert(now - r.tx_attempt_ms[0] < NATIVE_RECOVERY_TX_WINDOW_MS);
+
+    in.child_outage = false; /* A fresh receipt resolved the previous outage. */
+    in.sdk_busy = in.call_active = true;
+    in.call_id = 1;
+    in.call_started_ms = now - NATIVE_RECOVERY_CALL_STALL_MS - 1000;
+    assert(native_recovery_select(&r, now - 1, &in) == REC_NONE);
+    assert(!r.call_requested);
+    assert(native_recovery_select(&r, now, &in) == REC_CHILD_RESELECT);
+    assert(r.call_requested && r.mesh_after == now + cooldown);
+    assert(r.child_causes == (REC_CHILD_TX_STALL | REC_CHILD_CALL_STALL));
+    native_recovery_call_attempt(&r, in.call_id, now);
+    assert(native_recovery_select(&r, now + NATIVE_RECOVERY_CALL_RESTART_MS - 1, &in) == REC_NONE);
+    in.restart_allowed = false;
+    assert(native_recovery_select(&r, now + cooldown, &in) == REC_NONE);
+    assert(r.mesh_after == now + cooldown);
+}
+
 static void test_call_stall(const char *mode) {
+    if (!strcmp(mode, "call_after_exhausted_budget")) {
+        call_after_exhausted_budget();
+        return;
+    }
     if(!strcmp(mode,"call_sensor_retry") || !strcmp(mode,"call_sensor_retry_jitter") ||
        !strcmp(mode,"call_sensor_unexecuted") || !strcmp(mode,"call_sensor_suppressed")) {
         tx_init(strstr(mode,"jitter") ? 30000 : 0);
@@ -55,6 +89,8 @@ static void test_call_stall(const char *mode) {
         assert(!state.call_active && !state.tx_inflight && !state.tx_progress);
         unsigned requests=state.status.recovery_requests;
         uint64_t returned=now_ms();
+        send_error=ESP_OK;
+        child_receipt_recovered(); /* Actual delivery, not return from the stuck call. */
         tx_run(returned+1000,returned+600000,false,false);
         assert(state.status.recovery_requests==requests && !restart_calls);
         assert(!tx_controller.call_seen && !tx_controller.tx_watching);

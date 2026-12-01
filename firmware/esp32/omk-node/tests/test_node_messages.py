@@ -104,8 +104,9 @@ def test_exact_native_schema_and_gateway_ingestion(messages_host):
     assert state["mqtt_connected"] is False
     assert state["reset_reason"] == 6
     assert state["last_disconnect_rssi"] is None
-    assert "parent_rssi" not in state  # No current RSSI is sampled or fabricated.
+    assert state["rssi_dbm"] == -67 and state["rssi_valid"] is True
     assert all("mesh_layer" not in value for value in (registration, sample, ble))
+    assert all({"rssi_dbm", "rssi_valid"}.isdisjoint(value) for value in (registration, sample, ble))
     assert sample["device_id"] == "sen66-001" and sample["seq"] == 42 and sample["uptime_ms"] == 1234
     assert sample["meta"] == {"boot_id": sample["boot_id"], "seq": 42, "enqueue_seq": 1}
     assert sample["pm1_0_ug_m3"] is None and sample["nox_index"] is None
@@ -125,13 +126,15 @@ def test_native_formatter_failure_and_control_contracts(messages_host, mode):
 def test_diagnostics_fit_payload_at_maximum_values(messages_host):
     lines = run(messages_host, "diagnostic_limits").splitlines()
     state, registration = map(json.loads, lines)
-    assert len(lines[0].encode()) <= 924
+    assert len(lines[0].encode()) <= 1024
     assert len(state["logical_id"]) == 48
     assert state["seq"] == state["revision"] == 0xffffffff
     for key in ("parent_disconnect_count", "root_change_count", "tx_dropped",
                 "mesh_tx_ok", "mesh_tx_errors", "mesh_rx_ok"):
         assert state[key] == 0xffffffff
     assert state["last_disconnect_rssi"] == -128
+    assert state["rssi_dbm"] == -128 and state["rssi_valid"] is True
+    assert state["ble_digest"] == 4219459119
     assert state["last_disconnect_reason"] == 255
     assert state["reset_reason"] == 15
     assert state["recovery"] == {
@@ -146,6 +149,8 @@ def test_stall_restart_reason_fits_maximum_status(messages_host):
     state = json.loads(lines[0])
     assert state["mesh_restart"] == "tx_call_stall"
     assert state["reset_reason"] == 3  # ESP_RST_SW
+    assert state["rssi_dbm"] == -128 and state["rssi_valid"] is True
+    assert state["ble_digest"] == 4219459119
     assert len(lines[0].encode()) <= 1024  # actual Mesh payload limit
 
 
@@ -154,6 +159,7 @@ def test_unknown_mac_and_disconnect_history_are_null(messages_host):
     assert all(state[key] is None for key in
                ("parent_bssid", "root_mac", "last_disconnect_reason", "last_disconnect_rssi"))
     assert state["mesh_layer"] == -1
+    assert state["rssi_dbm"] == 0 and state["rssi_valid"] is False
     assert len(registration) == 12
 
 
@@ -188,7 +194,8 @@ def test_diagnostic_heartbeat_preserves_gateway_revision_and_freshness(messages_
 
 def test_maximum_nullable_reason_can_be_longer_than_number(messages_host):
     lines = run(messages_host, "diagnostic_limits_null").splitlines()
-    assert len(lines[0].encode()) == 918
+    numeric = run(messages_host, "diagnostic_limits").splitlines()[0]
+    assert len(lines[0].encode()) == len(numeric.encode()) + 1
     assert json.loads(lines[0])["last_disconnect_reason"] is None
 
 

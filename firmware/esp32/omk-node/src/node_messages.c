@@ -119,36 +119,37 @@ static bool add_mac(cJSON *root, const char *key, const uint8_t mac[6]) {
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     return cJSON_AddStringToObject(root, key, text) != NULL;
 }
-static cJSON *heartbeat_record(void) {
+static cJSON *heartbeat_record(const mesh_transport_status_t *mesh, int8_t rssi_dbm,
+                               bool rssi_valid) {
     cJSON *root = make_state_record(NULL, true);
     if (!root) return NULL;
-    mesh_transport_status_t mesh;
-    mesh_transport_get_status(&mesh);
     /* Only the existing non-retained heartbeat carries diagnostics. Retained
      * registration and ACK records keep their schema and revision semantics.
      * This is a local snapshot, not a delivery ACK or a recovery trigger. */
     bool complete =
-        cJSON_AddNumberToObject(root, "mesh_layer", mesh.layer) &&
-        cJSON_AddBoolToObject(root, "is_root", mesh.is_root) &&
-        add_mac(root, "parent_bssid", mesh.parent_mac) &&
-        add_mac(root, "root_mac", mesh.root_mac) &&
-        cJSON_AddBoolToObject(root, "rootless", mesh.rootless) &&
-        cJSON_AddBoolToObject(root, "has_ip", mesh.has_ip) &&
-        cJSON_AddBoolToObject(root, "mqtt_connected", mesh.mqtt_connected) &&
+        cJSON_AddNumberToObject(root, "mesh_layer", mesh->layer) &&
+        cJSON_AddBoolToObject(root, "is_root", mesh->is_root) &&
+        add_mac(root, "parent_bssid", mesh->parent_mac) &&
+        cJSON_AddNumberToObject(root, "rssi_dbm", rssi_dbm) &&
+        cJSON_AddBoolToObject(root, "rssi_valid", rssi_valid) &&
+        add_mac(root, "root_mac", mesh->root_mac) &&
+        cJSON_AddBoolToObject(root, "rootless", mesh->rootless) &&
+        cJSON_AddBoolToObject(root, "has_ip", mesh->has_ip) &&
+        cJSON_AddBoolToObject(root, "mqtt_connected", mesh->mqtt_connected) &&
         cJSON_AddNumberToObject(root, "reset_reason", reset_reason) &&
         (!native_restart_previous_stall() || cJSON_AddStringToObject(root, "mesh_restart", "tx_call_stall")) &&
-        cJSON_AddNumberToObject(root, "parent_disconnect_count", mesh.parent_disconnect_count) &&
-        cJSON_AddNumberToObject(root, "root_change_count", mesh.root_change_count) &&
-        (mesh.last_disconnect_valid ?
-            cJSON_AddNumberToObject(root, "last_disconnect_reason", mesh.last_disconnect_reason) :
+        cJSON_AddNumberToObject(root, "parent_disconnect_count", mesh->parent_disconnect_count) &&
+        cJSON_AddNumberToObject(root, "root_change_count", mesh->root_change_count) &&
+        (mesh->last_disconnect_valid ?
+            cJSON_AddNumberToObject(root, "last_disconnect_reason", mesh->last_disconnect_reason) :
             cJSON_AddNullToObject(root, "last_disconnect_reason")) &&
-        (mesh.last_disconnect_valid ?
-            cJSON_AddNumberToObject(root, "last_disconnect_rssi", mesh.last_disconnect_rssi) :
+        (mesh->last_disconnect_valid ?
+            cJSON_AddNumberToObject(root, "last_disconnect_rssi", mesh->last_disconnect_rssi) :
             cJSON_AddNullToObject(root, "last_disconnect_rssi")) &&
-        cJSON_AddNumberToObject(root, "tx_dropped", mesh.tx_dropped) &&
-        cJSON_AddNumberToObject(root, "mesh_tx_ok", mesh.mesh_tx_ok) &&
-        cJSON_AddNumberToObject(root, "mesh_tx_errors", mesh.mesh_tx_errors) &&
-        cJSON_AddNumberToObject(root, "mesh_rx_ok", mesh.mesh_rx_ok) &&
+        cJSON_AddNumberToObject(root, "tx_dropped", mesh->tx_dropped) &&
+        cJSON_AddNumberToObject(root, "mesh_tx_ok", mesh->mesh_tx_ok) &&
+        cJSON_AddNumberToObject(root, "mesh_tx_errors", mesh->mesh_tx_errors) &&
+        cJSON_AddNumberToObject(root, "mesh_rx_ok", mesh->mesh_rx_ok) &&
         cJSON_AddNumberToObject(root, "fmt_err", format_errors) &&
         cJSON_AddNumberToObject(root, "send_err", send_errors);
     uint32_t digest;
@@ -159,21 +160,26 @@ static cJSON *heartbeat_record(void) {
     }
     cJSON *recovery = complete ? cJSON_AddObjectToObject(root, "recovery") : NULL;
     complete = recovery &&
-        cJSON_AddNumberToObject(recovery, "action", mesh.recovery_action) &&
-        cJSON_AddNumberToObject(recovery, "req", mesh.recovery_requests) &&
-        cJSON_AddNumberToObject(recovery, "ok", mesh.recovery_ok) &&
-        cJSON_AddNumberToObject(recovery, "err", mesh.recovery_error) &&
-        cJSON_AddNumberToObject(recovery, "link", mesh.recovery_link) &&
-        cJSON_AddNumberToObject(recovery, "ack", mesh.mqtt_pubacks) &&
-        cJSON_AddNumberToObject(recovery, "vote", mesh.recovery_votes) &&
-        cJSON_AddNumberToObject(recovery, "demote", mesh.recovery_demotions);
+        cJSON_AddNumberToObject(recovery, "action", mesh->recovery_action) &&
+        cJSON_AddNumberToObject(recovery, "req", mesh->recovery_requests) &&
+        cJSON_AddNumberToObject(recovery, "ok", mesh->recovery_ok) &&
+        cJSON_AddNumberToObject(recovery, "err", mesh->recovery_error) &&
+        cJSON_AddNumberToObject(recovery, "link", mesh->recovery_link) &&
+        cJSON_AddNumberToObject(recovery, "ack", mesh->mqtt_pubacks) &&
+        cJSON_AddNumberToObject(recovery, "vote", mesh->recovery_votes) &&
+        cJSON_AddNumberToObject(recovery, "demote", mesh->recovery_demotions);
     if (!complete) { cJSON_Delete(root); return NULL; }
     return root;
 }
 static void send_state(void) {
+    /* Keep the SDK read outside the shared publisher mutex. */
+    mesh_transport_status_t mesh;
+    mesh_transport_get_status(&mesh);
+    int8_t rssi_dbm = 0;
+    bool rssi_valid = mesh_transport_get_parent_rssi(&mesh, &rssi_dbm);
     if (!publisher_enter()) return;
     /* Non-retained state is the heartbeat; retained registration is never liveness. */
-    publish(MESH_MESSAGE_NODE_STATUS, heartbeat_record());
+    publish(MESH_MESSAGE_NODE_STATUS, heartbeat_record(&mesh, rssi_dbm, rssi_valid));
     publish(MESH_MESSAGE_REGISTRATION_STATUS, state_record(NULL));
     xSemaphoreGive(message_mutex);
 }

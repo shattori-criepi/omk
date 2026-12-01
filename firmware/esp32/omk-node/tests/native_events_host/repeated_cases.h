@@ -21,13 +21,14 @@ static void test_repeated_link(const char *mode) {
             if(root) {
                 client_ready(&c); offer_publication(&c,MESH_MESSAGE_REGISTRATION_STATUS);
                 puback(&c,1);
-            }
+            } else child_receipt_recovered();
             recovery_tick(&r,&c); assert(!vote_calls && !reselect_calls);
             assert(state.parent_losses==i+1); /* PUBACK and epoch preserve RF evidence */
         }
     }
     assert(weak_parent_losses(&state,now_ms()));
     at_ms(150000); connected(root);
+    if(!root) child_receipt_recovered();
     if(strstr(mode,"other")) {
         other_parent(); assert(!state.parent_losses);
         recovery_tick(&r,&c); assert(!vote_calls && !reselect_calls);
@@ -74,6 +75,7 @@ static void test_repeated_link(const char *mode) {
             assert(state.status.recovery_link==1);
         }
         assert(strstr(parent_recovery_log,strstr(mode,"changed") ? "same=0" : "same=1"));
+        child_receipt_recovered();
         at_ms(1000000); recovery_tick(&r,&c);
         assert(reselect_calls==1); /* stable time never creates new evidence */
         return;

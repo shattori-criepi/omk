@@ -17,7 +17,7 @@ def events_host(tmp_path_factory, request):
     if not cjson.exists():
         cjson = Path(os.environ["OMK_TEST_CJSON_DIR"])
     shutil.copyfile(BASE / "tests/native_events_host/stubs.h", work / "stubs.h")
-    for name in ("esp_err.h", "esp_event.h", "esp_log.h", "esp_mac.h", "esp_mesh.h", "esp_system.h", "esp_attr.h", "sdkconfig.h",
+    for name in ("esp_err.h", "esp_event.h", "esp_log.h", "esp_mac.h", "esp_mesh.h", "esp_mesh_internal.h", "esp_system.h", "esp_attr.h", "sdkconfig.h",
                  "esp_netif.h", "esp_netif_net_stack.h", "lwip/dhcp.h",
                  "esp_timer.h", "esp_random.h", "esp_wifi.h", "esp_wifi_default.h",
                  "esp_wifi_types.h", "mqtt_client.h", "freertos/FreeRTOS.h",
@@ -66,7 +66,10 @@ void mesh_diag_root(const mesh_wire_message_t *m,unsigned stage) { assert(!m || 
 
 
 @pytest.mark.parametrize("case", [
-    "call_timeline", "call_budget", "call_inhibit", "call_root", "call_sensor",
+    "outage_storm", "outage_storm_jitter", "outage_flap", "outage_api_failure", "outage_busy",
+    "outage_natural", "outage_receipt_age", "outage_receipt_race", "outage_role_race", "outage_event_race",
+    "parent_monitor_get_error", "parent_monitor_set_error",
+    "call_timeline", "call_budget", "call_after_exhausted_budget", "call_inhibit", "call_root", "call_sensor",
     "call_restart", "call_sen66_restart", "call_cancel", "call_restart_race", "call_restart_root", "call_restart_limit",
     "call_sensor_retry", "call_sensor_retry_jitter", "call_sensor_unexecuted", "call_sensor_suppressed",
     "v2_quiet_aged", "v2_quiet_parent", "v2_quiet_root", "v2_quiet_config", "v2_quiet_vote", "v2_gate_exclusion", "v2_busy_non_tx",
@@ -111,7 +114,7 @@ void mesh_diag_root(const mesh_wire_message_t *m,unsigned stage) { assert(!m || 
     "tx_root", "tx_voting", "tx_inhibit", "tx_disconnected", "tx_rootless",
     "tx_invalid", "tx_time64", "tx_sample_gap",
     "ble_child_bridge", "ble_roles", "policy", "policy_error", "policy_readback", "rootless_ip", "stale_ip",
-    "epoch_race", "role_switch", "diagnostics", "io_counters",
+    "epoch_race", "role_switch", "diagnostics", "parent_rssi", "io_counters",
     "same_lease", "different_lease", "rootless_lease", "lease_guards",
     "lease_races", "dhcp_transition", "root_mac_lifetime", "lease_interval",
     "rec_vote", "rec_vote_boundary", "rec_vote_threshold", "rec_vote_good",

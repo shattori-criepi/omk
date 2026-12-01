@@ -29,6 +29,8 @@ static bool sdk_root, netif_up = true, conflicts = true, wrong_readback, race_ep
 static int policy_error, ip_error, dhcp_error, send_error, mac_error;
 static unsigned mesh_starts, dhcp_starts, dhcp_stops, mqtt_starts, mqtt_stops, mqtt_destroys, recv_calls;
 static bool wifi_started, mesh_initialized, policy_verified, config_set;
+static int parent_monitor_get_error, parent_monitor_set_error;
+static bool parent_monitor_set;
 static esp_event_handler_t mesh_callback, ip_callback, mqtt_callback;
 static void *mqtt_arg;
 static int fake_client;
@@ -54,6 +56,10 @@ static void (*log_hook)(void), (*parent_query_hook)(void);
 static int sdk_layer_override=-2;
 static int parent_query_error;
 static uint8_t sdk_parent_override[6];
+static wifi_ap_record_t associated_ap;
+static esp_err_t ap_info_error;
+static unsigned ap_info_queries;
+static void (*ap_info_hook)(void);
 
 const char *esp_err_to_name(int error) { return "test-error"; }
 void test_log(const char *tag, const char *format, ...) {
@@ -132,7 +138,27 @@ bool node_messages_sen66_connected(void) { return sen66_running; }
 void node_messages_handle_config(const char *payload,size_t length) {}
 esp_err_t esp_wifi_set_ps(int value) { assert(!mesh_starts); return ESP_OK; }
 esp_err_t esp_wifi_start(void) { wifi_started=true; return ESP_OK; }
+esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *ap) {
+    ++ap_info_queries;
+    *ap = associated_ap;
+    if (ap_info_hook) ap_info_hook();
+    return ap_info_error;
+}
 esp_err_t esp_mesh_init(void) { assert(wifi_started); mesh_initialized=true; return ESP_OK; }
+esp_err_t esp_mesh_get_switch_parent_paras(mesh_switch_parent_t *params) {
+    assert(mesh_initialized && !mesh_starts);
+    /* Deliberately nondefault selection thresholds detect accidental overrides. */
+    *params=(mesh_switch_parent_t){.duration_ms=30000,.cnx_rssi=-120,
+        .select_rssi=-71,.switch_rssi=-79,.backoff_rssi=-76};
+    return parent_monitor_get_error;
+}
+esp_err_t esp_mesh_set_switch_parent_paras(mesh_switch_parent_t *params) {
+    assert(mesh_initialized && !mesh_starts && !parent_monitor_get_error);
+    assert(params->cnx_rssi==-80 && params->duration_ms==60000);
+    assert(params->select_rssi==-71 && params->switch_rssi==-79 && params->backoff_rssi==-76);
+    parent_monitor_set=!parent_monitor_set_error;
+    return parent_monitor_set_error;
+}
 esp_err_t esp_mesh_allow_root_conflicts(bool allowed) {
     assert(mesh_initialized && !mesh_starts && !allowed);
     if(!policy_error) conflicts=allowed;
@@ -150,7 +176,7 @@ esp_err_t esp_mesh_set_config(const mesh_cfg_t *config) {
     assert(policy_verified && !conflicts); config_set=true; return ESP_OK;
 }
 esp_err_t esp_mesh_start(void) {
-    assert(config_set && policy_verified && !conflicts); ++mesh_starts; return ESP_OK;
+    assert(config_set && policy_verified && !conflicts && parent_monitor_set); ++mesh_starts; return ESP_OK;
 }
 bool esp_mesh_is_root(void) {
     if(role_query_hook) { void (*hook)(void)=role_query_hook; role_query_hook=NULL; hook(); }
@@ -493,6 +519,45 @@ static void check_root_mac_lifetime(void) {
     event(MESH_EVENT_ROOT_ADDRESS,&b); event(MESH_EVENT_STARTED,NULL); connected(false);
     mesh_transport_get_status(&s); assert(!memcmp(s.root_mac,zero,6));
 }
+static void reconnect_same_parent(void) {
+    event(MESH_EVENT_PARENT_DISCONNECTED, NULL);
+    connected(false);
+}
+
+static void check_parent_rssi(void) {
+    mesh_transport_status_t status;
+    int8_t rssi = 0;
+    connected(false);
+    associated_ap = (wifi_ap_record_t){.bssid = {2, 0, 0, 0, 0, 20}, .rssi = -67};
+    mesh_transport_get_status(&status);
+    assert(ap_info_queries == 0);
+    assert(mesh_transport_get_parent_rssi(&status, &rssi) && rssi == -67);
+
+    rssi = 0;
+    ap_info_error = ESP_FAIL;
+    assert(!mesh_transport_get_parent_rssi(&status, &rssi) && rssi == 0);
+    ap_info_error = ESP_OK;
+    ++associated_ap.bssid[5];
+    assert(!mesh_transport_get_parent_rssi(&status, &rssi) && rssi == 0);
+    --associated_ap.bssid[5];
+    ap_info_hook = reconnect_same_parent;
+    assert(!mesh_transport_get_parent_rssi(&status, &rssi) && rssi == 0);
+    ap_info_hook = NULL;
+
+    event(MESH_EVENT_PARENT_DISCONNECTED, NULL);
+    mesh_transport_get_status(&status);
+    assert(!mesh_transport_get_parent_rssi(&status, &rssi) && rssi == 0);
+    assert(ap_info_queries == 4);
+
+    sdk_root = true;
+    mesh_event_connected_t gateway = {.self_layer = MESH_ROOT_LAYER, .connected = {.bssid = {2, 0, 0, 0, 0, 30}}};
+    event(MESH_EVENT_PARENT_CONNECTED, &gateway);
+    associated_ap = (wifi_ap_record_t){.bssid = {2, 0, 0, 0, 0, 30}, .rssi = -43};
+    mesh_transport_get_status(&status);
+    assert(status.is_root && !status.has_ip);
+    assert(mesh_transport_get_parent_rssi(&status, &rssi) && rssi == -43);
+}
+
 static esp_netif_ip_info_t interval_address;
 static void interval_step(void) {
     if(delay_count==10) sdk_lost();
@@ -513,10 +578,12 @@ static void check_lease_interval(void) {
     assert(lease_observations-observations==3);
     assert(state.session.has_ip && mqtt_starts==2 && mqtt_destroys==1 && got_ip_posts==1);
 }
+static void child_receipt_recovered(void);
 #include "recovery_cases.h"
 #include "tx_stall_cases.h"
 #include "call_stall_cases.h"
 #include "delivery_cases.h"
+#include "outage_cases.h"
 #include "review_cases.h"
 #include "rootmac_cases.h"
 #include "ab4_cases.h"
@@ -546,7 +613,14 @@ int main(int argc,char **argv) {
     }
     if(!strcmp(argv[1],"policy_error")) policy_error=ESP_ERR_INVALID_STATE;
     if(!strcmp(argv[1],"policy_readback")) wrong_readback=true;
+    if(!strcmp(argv[1],"parent_monitor_get_error")) parent_monitor_get_error=ESP_FAIL;
+    if(!strcmp(argv[1],"parent_monitor_set_error")) parent_monitor_set_error=ESP_ERR_MESH_ARGUMENT;
     esp_err_t result=mesh_transport_start();
+    if(parent_monitor_get_error || parent_monitor_set_error) {
+        assert(result==(parent_monitor_get_error ? parent_monitor_get_error : parent_monitor_set_error));
+        assert(!parent_monitor_set && !mesh_starts && !state.session.started);
+        return 0;
+    }
     if(policy_error || wrong_readback) {
         assert(result==(policy_error ? policy_error : ESP_FAIL));
         assert(!mesh_starts && !config_set && !state.session.started && !mqtt_starts);
@@ -554,6 +628,8 @@ int main(int argc,char **argv) {
     }
     assert(result==ESP_OK && mesh_starts==1 && policy_verified && !conflicts);
     event(MESH_EVENT_STARTED,NULL);
+    if (!strcmp(argv[1], "parent_rssi")) { check_parent_rssi(); return 0; }
+    if(!strncmp(argv[1],"outage_",7)) { test_outage(argv[1]); return 0; }
     if(!strncmp(argv[1],"call_",5)) { test_call_stall(argv[1]); return 0; }
     if(!strncmp(argv[1],"v2_",3)) { v2_test(argv[1]); return 0; }
     if(!strncmp(argv[1],"scan_",5)) { test_ble_scan_transport(argv[1]);return 0; }

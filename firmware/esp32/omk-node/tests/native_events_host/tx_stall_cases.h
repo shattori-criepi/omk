@@ -92,15 +92,14 @@ static void test_tx_budget(const char *mode) {
             if (!strcmp(mode,"tx_success_budget")) tx_send_success();
             previous=reselect_calls;
         }
-        if (t==first+NATIVE_RECOVERY_TX_WINDOW_MS-1000) assert(reselect_calls==3);
+        if(first) assert(reselect_calls==1+(t-first)/300000);
         if (t==first+NATIVE_RECOVERY_TX_WINDOW_MS) {
-            assert(reselect_calls==4); /* oldest attempt expires at the boundary */
+            assert(reselect_calls==13); /* no hour-long hold on unresolved outages */
             assert(tx_controller.tx_attempt_count==3);
             if (reselect_error) assert(!state.status.recovery_ok);
-            else assert(state.status.recovery_ok==4);
+            else assert(state.status.recovery_ok==13);
             return;
         }
-        assert(!first || t>=first+NATIVE_RECOVERY_TX_WINDOW_MS || reselect_calls<=3);
     }
     assert(!"budget boundary not reached");
 }
@@ -196,7 +195,7 @@ static void test_tx_stall(const char *mode) {
         tx_run(1000,120000,true,false);
         assert(!reselect_calls);
         tx_tick(121000,true,false);
-        assert(reselect_calls==1 && !tx_controller.tx_attempt_count); /* original P1 path */
+        assert(reselect_calls==1 && tx_controller.child_causes==REC_CHILD_OUTAGE);
     } else if (!strcmp(mode,"tx_time64")) {
         uint64_t start=(UINT64_C(1)<<32)+1000;
         tx_run(start,start+179000,true,false);

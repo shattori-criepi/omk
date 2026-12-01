@@ -24,6 +24,8 @@ static int64_t fake_time = 123000000;
 static bool cadence, cadence_dirty;
 static jmp_buf cadence_done;
 static unsigned status_times[8], report_times[16], status_n, report_n;
+static unsigned rssi_reads;
+static int8_t parent_rssi = -67;
 static mesh_transport_status_t mesh_status = {
     .started = true, .parent_connected = true, .layer = 3,
     .parent_mac = {2,0,0,0,0,1}, .root_mac = {2,0,0,0,0,2}, .self_ap_mac = {2,0,0,0,0,3},
@@ -34,6 +36,12 @@ uint32_t esp_random(void) { return 0x1234abcd; }
 int64_t esp_timer_get_time(void) { return fake_time; }
 esp_reset_reason_t esp_reset_reason(void) { return fake_reset_reason; }
 void mesh_transport_get_status(mesh_transport_status_t *out) { *out = mesh_status; }
+bool mesh_transport_get_parent_rssi(const mesh_transport_status_t *status, int8_t *rssi_dbm) {
+    ++rssi_reads;
+    if (!status->parent_connected) return false;
+    *rssi_dbm = parent_rssi;
+    return true;
+}
 int node_identity_get_id_hex(char *out, size_t size) { snprintf(out, size, "020000000041"); return identity_error; }
 int xTaskCreate(void (*fn)(void *), const char *name, unsigned stack, void *arg, unsigned priority, TaskHandle_t *handle) {
     (void)fn; (void)name; (void)stack; (void)arg; (void)priority;
@@ -118,7 +126,7 @@ static void validate_record(const char *payload, int kind) {
         cJSON *rows=cJSON_GetObjectItemCaseSensitive(p,"rows"); assert(cJSON_GetArraySize(rows)==1);
         assert(cJSON_GetArraySize(cJSON_GetArrayItem(rows,0))==5);
     } else {
-        assert(cJSON_GetArraySize(p)==(kind==MESH_MESSAGE_NODE_STATUS ? 33 : 12));
+        assert(cJSON_GetArraySize(p)==(kind==MESH_MESSAGE_NODE_STATUS ? 35 : 12));
         cJSON *a=cJSON_GetObjectItemCaseSensitive(p,"connected_sensors"); assert(cJSON_GetArraySize(a)==1);
     }
     cJSON_Delete(p);
@@ -215,6 +223,7 @@ int main(int argc,char **argv) {
         cadence=true;cadence_dirty=!strcmp(argv[1],"cadence_dirty");fake_time=1000000;
         if(!setjmp(cadence_done))state_task(NULL);
         assert(status_n==3 && status_times[0]==1000 && status_times[1]==31000 && status_times[2]==61000);
+        assert(rssi_reads == status_n);
         if(cadence_dirty) {
             assert(report_n==7);
             for(unsigned i=0;i<report_n;i++)assert(report_times[i]==(i+1)*10000);
@@ -239,7 +248,8 @@ int main(int argc,char **argv) {
         saved_revision=UINT32_MAX; status_seq=UINT32_MAX-1; fake_time=INT64_MAX;
         node_messages_set_sen66_connected(true);
         node_messages_set_sen66_diagnostics(UINT32_MAX,UINT32_MAX);
-        mesh_status.started=mesh_status.parent_connected=false; mesh_status.layer=INT_MIN;
+        mesh_status.layer=INT_MIN;
+        parent_rssi=INT8_MIN;
         memset(mesh_status.parent_mac,255,6); memset(mesh_status.root_mac,255,6); memset(mesh_status.self_ap_mac,255,6);
         mesh_status.parent_disconnect_count=mesh_status.root_change_count=UINT32_MAX;
         mesh_status.tx_accepted=mesh_status.tx_dropped=mesh_status.rx_dropped=UINT32_MAX;
@@ -250,13 +260,14 @@ int main(int argc,char **argv) {
         mesh_status.mqtt_pubacks=mesh_status.recovery_votes=mesh_status.recovery_demotions=UINT16_MAX;
         mesh_status.recovery_error=INT32_MIN;
         mesh_status.last_disconnect_valid=true; mesh_status.last_disconnect_reason=255; mesh_status.last_disconnect_rssi=INT8_MIN;
-        if(!strcmp(argv[1],"diagnostic_limits_null")) mesh_status.last_disconnect_valid=false;
+        if (previous_stall || !strcmp(argv[1],"diagnostic_limits_null")) mesh_status.last_disconnect_valid=false;
         if(!strncmp(argv[1],"registration_limits",19)) {
             bool ack=!strcmp(argv[1],"registration_limits_ack");
             publish(ack ? MESH_MESSAGE_REGISTRATION_ACK : MESH_MESSAGE_REGISTRATION_STATUS,
                     state_record(ack ? "rejected" : NULL));
             assert(publish_count==1);
         } else {
+            assert(switchbot_relay_apply("020000000004")); /* Ten-digit digest. */
             send_state(); assert(publish_count==2);
         }
         for(int i=0;i<publish_count;i++) puts(packets[i]);

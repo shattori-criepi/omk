@@ -45,6 +45,12 @@ static void delivery_offer(uint32_t seq,uint64_t uptime,bool drain) {
     assert(result==ESP_OK || result==ESP_ERR_NO_MEM);
     if(drain) tx_drain();
 }
+static void child_receipt_recovered(void) {
+    uint64_t uptime=now_ms()/1000;
+    delivery_offer(delivery_seq,uptime,true);
+    assert(delivery_ack(delivery_seq,uptime));
+    delivery_seq+=2;
+}
 static void delivery_run(uint64_t start,uint64_t end,bool drain,bool ack) {
     for(uint64_t t=start;t<=end;t+=1000) {
         at_ms(t);
@@ -102,13 +108,16 @@ static void test_delivery(const char *mode) {
         delivery_run(3781000,3781000,true,false); assert(reselect_calls==1);
     } else if(!strcmp(mode,"delivery_budget") || !strncmp(mode,"delivery_legacy_",16)) {
         delivery_run(1000,2001000,true,false);
-        assert(reselect_calls==3 && tx_controller.tx_attempt_count==3);
+        assert(reselect_calls==7 && tx_controller.tx_attempt_count==3);
         if(!strcmp(mode,"delivery_budget")) {
-            /* SDK progress, reconnection and a fresh proof do not refund attempts. */
+            /* Continuous missing receipts cannot exhaust the retry budget. */
             connected(false); delivery_root_event();
-            delivery_run(2002000,3780000,true,false); assert(reselect_calls==3);
-            delivery_run(3781000,3781000,true,false); assert(reselect_calls==4);
+            delivery_run(2002000,3780000,true,false); assert(reselect_calls==12);
+            delivery_run(3781000,3781000,true,false); assert(reselect_calls==13);
         } else {
+            /* Confirm recovery before isolating the legacy loss paths. */
+            child_receipt_recovered();
+            at_ms(2281000);
             if(!strcmp(mode,"delivery_legacy_disconnect")) event(MESH_EVENT_PARENT_DISCONNECTED,NULL);
             else if(!strcmp(mode,"delivery_legacy_rootless")) rootless(true);
             else if(!strcmp(mode,"delivery_legacy_weak")) {
@@ -116,19 +125,19 @@ static void test_delivery(const char *mode) {
             }
             else assert(0);
             recovery_tick(&tx_controller,&tx_context);
-            at_ms(2121000); recovery_tick(&tx_controller,&tx_context);
-            assert(reselect_calls==4 && tx_controller.tx_attempt_count==3 && !tx_controller.child_causes);
+            at_ms(2401000); recovery_tick(&tx_controller,&tx_context);
+            assert(reselect_calls==8 && tx_controller.tx_attempt_count==3);
         }
     } else if(!strcmp(mode,"delivery_shared_budget")) {
         delivery_run(1000,181000,false,false);
         assert(reselect_calls==1 && tx_controller.child_causes==3);
         tx_drain();
         delivery_run(182000,481000,true,false);
-        assert(reselect_calls==2 && tx_controller.child_causes==REC_CHILD_DELIVERY_STALL);
+        assert(reselect_calls==2 && tx_controller.child_causes==REC_CHILD_OUTAGE);
         delivery_run(482000,781000,false,false);
-        assert(reselect_calls==3 && tx_controller.child_causes==3);
+        assert(reselect_calls==3 && tx_controller.child_causes==REC_CHILD_OUTAGE);
         delivery_run(782000,2001000,true,false);
-        assert(reselect_calls==3 && tx_controller.tx_attempt_count==3);
+        assert(reselect_calls==7 && tx_controller.tx_attempt_count==3);
     } else if(!strcmp(mode,"delivery_sdk_race")) {
         delivery_run(1000,180000,true,false);
         role_query_hook=delivery_sdk_progress;
@@ -205,7 +214,7 @@ static void test_delivery(const char *mode) {
     } else if(!strcmp(mode,"delivery_unknown_root")) {
         connected(false); /* ROOT_ADDRESS absent after same-Root reconnect */
         delivery_run(1000,7201000,true,false);
-        assert(reselect_calls==6 && tx_controller.delivery_watching);
+        assert(reselect_calls==24 && tx_controller.delivery_watching);
     } else if(!strcmp(mode,"delivery_time64")) {
         uint64_t start=(UINT64_C(1)<<32)+1000;
         delivery_run(start,start+179000,true,false); assert(!reselect_calls);
