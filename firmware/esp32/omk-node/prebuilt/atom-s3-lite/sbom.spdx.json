@@ -2,27 +2,27 @@
   "spdxVersion": "SPDX-2.2",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "OMK Node AtomS3 Lite Native Mesh V2D-P1-stable-p1",
-  "documentNamespace": "https://spdx.org/spdxdocs/omk-node-597cafcc-267a-4963-bb10-156f85adca3d",
+  "name": "OMK Node AtomS3 Lite Native Mesh field-validation package",
+  "documentNamespace": "https://spdx.org/spdxdocs/omk-node-12ee5a98-73af-524f-9511-1568464c7786",
   "creationInfo": {
     "creators": [
       "Tool: OMK-offline-prebuilt-preparation"
     ],
-    "created": "2026-11-24T00:39:03Z",
+    "created": "2026-12-01T09:51:21Z",
     "licenseListVersion": "3.27"
   },
   "packages": [
     {
       "SPDXID": "SPDXRef-OMK-Node",
       "name": "OMK Node AtomS3 Lite prebuilt distribution",
-      "versionInfo": "V2D-P1-stable-p1",
+      "versionInfo": "cba452e6ac60",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "licenseComments": "OMK root LICENSE is separate from third-party notices. See provenance.json and ../../LICENSE_AUDIT.md for scoped evidence.",
-      "sourceInfo": "Field source 5f39da5e47bf6dadcb1b4df11b74d58df7d66379; integrated in main at a95c6f7cfd32602f128530f89739a05220e31923."
+      "sourceInfo": "Local atom-s3-lite build from source recorded at cba452e6ac60fd5186c6392f66f55b137cf6d31c. See provenance.json."
     },
     {
       "SPDXID": "SPDXRef-esp-idf",
@@ -129,7 +129,7 @@
       "licenseConcluded": "MIT",
       "licenseDeclared": "MIT",
       "copyrightText": "Copyright (c) 2009-2017 Dave Gamble and cJSON contributors",
-      "sourceInfo": "App linker map: esp-idf/cjson/libcjson.a. Retained members in provenance.json.",
+      "sourceInfo": "App linker map: esp-idf/espressif__cjson/libespressif__cjson.a. Retained members in provenance.json.",
       "licenseComments": "Full notices and applicable permission texts: THIRD_PARTY_NOTICES.md. See LICENSE_AUDIT.md for obligations and scope."
     },
     {
@@ -141,7 +141,7 @@
       "licenseConcluded": "Apache-2.0 AND BSD-3-Clause",
       "licenseDeclared": "Apache-2.0 AND BSD-3-Clause",
       "copyrightText": "Copyright Espressif Systems; Copyright (c) 2014 Stephen Robinson",
-      "sourceInfo": "App linker map: esp-idf/mqtt/lib/mqtt_outbox/libmqtt_outbox_lib.a, esp-idf/mqtt/lib/mqtt_utils/libmqtt_utils_lib.a, esp-idf/mqtt/libmqtt.a. Retained members in provenance.json.",
+      "sourceInfo": "App linker map: esp-idf/espressif__mqtt/lib/mqtt_outbox/libmqtt_outbox_lib.a, esp-idf/espressif__mqtt/lib/mqtt_utils/libmqtt_utils_lib.a, esp-idf/espressif__mqtt/libespressif__mqtt.a. Retained members in provenance.json.",
       "licenseComments": "Full notices and applicable permission texts: THIRD_PARTY_NOTICES.md. See LICENSE_AUDIT.md for obligations and scope."
     },
     {
@@ -239,7 +239,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "d04f6d1de04834941574ff61d44c40c0758d53dd41f52ba3c06a001c5163ab2a"
+          "checksumValue": "4117f19dd4188113ccb4a2d2684e8b7bea54909929d9442ceb87b0010487a7b6"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -247,7 +247,7 @@
         "NOASSERTION"
       ],
       "copyrightText": "NOASSERTION",
-      "comment": "1586288 bytes; segment origin recorded in provenance.json."
+      "comment": "1591376 bytes; segment origin recorded in provenance.json."
     },
     {
       "SPDXID": "SPDXRef-File-bootloader",
@@ -296,7 +296,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "5de008113e394577607ad3f5e59de9f85337e78e88cabe11b736deea8858d502"
+          "checksumValue": "d4864b17779285bbe5d4b5aa184dbd60b9ab1dd11c8b1e120dea0602f6b79532"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -314,7 +314,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "39b1c461070e37c7ef72bcfa258e3fc25ce170a1fea282ce22db35d516beff3c"
+          "checksumValue": "3ab77abcb18d16452691225114d1f7ed2da08146f433fab47e2b280bf2f88d29"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -501,5 +501,5 @@
       "extractedText": "Written by Joel Sherrill <joel@OARcorp.com>.\n\n COPYRIGHT (c) 1989-2014.\n\n On-Line Applications Research Corporation (OAR).\n\n Permission to use, copy, modify, and distribute this software for any\n purpose without fee is hereby granted, provided that this entire notice\n is included in all copies of any software which is or includes a copy\n or modification of this software.\n\n THIS SOFTWARE IS BEING PROVIDED \"AS IS\", WITHOUT ANY EXPRESS OR IMPLIED\n WARRANTY.  IN PARTICULAR,  THE AUTHOR MAKES NO REPRESENTATION\n OR WARRANTY OF ANY KIND CONCERNING THE MERCHANTABILITY OF THIS\n SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.\n\n $Id$"
     }
   ],
-  "comment": "Field-tested app and partition table from the stable-p1 build. The published bootloader retains its b7cf402d inventory. App archive members were identified from the original linker map. See provenance.json for source comparison, segment origins and field evidence."
+  "comment": "Field-validation application from the local AtomS3 Lite build. The existing published bootloader and partition table accompany the rebuilt application. See provenance.json for artifact origins and linker-map evidence."
 }
