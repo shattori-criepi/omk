@@ -8,6 +8,7 @@ void ab_runtime_ready(void);
 enum ab_op ab_runtime_tick(uint16_t *window);
 void ab_runtime_complete(enum ab_op op, bool success);
 bool ab_runtime_receiving(void);
+bool ab_runtime_scan_result(void);
 enum ab_result ab_runtime_command(const char *payload,size_t length,const uint8_t source[6]);
 void ab_runtime_demand(void);
 void ab_runtime_sdk_begin(uint8_t kind,bool upstream);

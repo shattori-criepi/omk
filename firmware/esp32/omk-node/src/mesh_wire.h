@@ -20,6 +20,7 @@ typedef enum {
     MESH_MESSAGE_CONFIG,
     MESH_MESSAGE_STATUS_RECEIPT,
     MESH_MESSAGE_MEASUREMENT = 8,
+    MESH_MESSAGE_BLE_LIST, /* Downlink only. */
 } mesh_message_kind_t;
 
 typedef struct {

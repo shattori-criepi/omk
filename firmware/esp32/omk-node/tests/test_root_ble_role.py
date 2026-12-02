@@ -12,6 +12,6 @@ def role_host(tmp_path_factory):
     exe=work/"test"
     subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-Wno-unused-variable","-fsanitize=undefined","-fno-sanitize-recover=all","-I",str(work),"-I",str(BASE/"tests/ble_role_host"),"-I",str(BASE/"src"),str(BASE/"tests/ble_role_host/test.c"),"-I",str(cjson),*[str(BASE/"src"/n) for n in ("ble_scan_trial.c","ble_scan_command.c","ble_scan_metrics.c","ble_scan_runtime.c")],str(cjson/"cJSON.c"),"-lm","-o",str(exe)],check=True)
     return exe
-@pytest.mark.parametrize("case",range(10))
+@pytest.mark.parametrize("case",range(11))
 def test_role_transitions(role_host,case):
     subprocess.run([str(role_host),str(case)],check=True)

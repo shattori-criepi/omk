@@ -32,12 +32,15 @@ typedef struct {
     uint64_t root_nonce;
 } ab_topology_t;
 typedef struct {
+    uint64_t link_since, gap_retry_after;
+    bool link_observed, link_up, paused;
     ab_plan_t plan;
     ab_topology_t topology;
     uint8_t bound_root[6];
     uint32_t bound_changes, max_epoch, change;
     uint64_t stable_since, op_since, applied_ms;
     uint8_t plan_state, desired, configured, operation, op_preset, result, segment;
+    uint8_t off_stop_failures;
     bool ready, running, known, failed, restoring, timed_out, stable;
 } ab_scan_t;
 uint16_t ab_window(uint8_t preset);

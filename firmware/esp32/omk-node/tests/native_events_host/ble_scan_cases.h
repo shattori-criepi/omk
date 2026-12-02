@@ -117,6 +117,22 @@ static void test_ble_scan_transport(const char *mode) {
         assert(last_enqueue_qos==0 && strstr(last_topic,"/measurement"));
         state.session.mqtt_connected=false;before=state;bridge_publication(&context,routes,&p);
         assert(!memcmp(&state,&before,sizeof(state)));
+    } else if(!strcmp(mode,"scan_list_route")) {
+        connected(true); ip_event_got_ip_t lease_event=lease(); got_ip(&lease_event); bridge_once(); mqtt_connected();
+        mqtt_context_t *context=mqtt_arg;
+        char topic[]="omk/node/020000000001/ble_list/config";
+        char payload[]="{\"boot_id\":\"0123456789abcdef\",\"ids\":\"\"}";
+        esp_mqtt_event_t msg={.client=context->client,.topic=topic,.topic_len=strlen(topic),
+            .data=payload,.data_len=strlen(payload),.total_data_len=strlen(payload)};
+        msg.retain=1; mqtt_event(context,0,MQTT_EVENT_DATA,&msg); assert(!broker_configs->count);
+        msg.retain=0; mqtt_event(context,0,MQTT_EVENT_DATA,&msg);
+        control_t command;
+        assert(xQueueReceive(broker_configs,&command,0) && command.message.kind==MESH_MESSAGE_BLE_LIST);
+        origin_route_t routes[ROUTE_COUNT]={0};
+        strcpy(routes[0].node_id,command.message.node_id);
+        routes[0].used=true; routes[0].mac[0]=2; routes[0].mac[5]=11; routes[0].seen_ms=now_ms();
+        route_config(routes,&command); assert(mesh_configs->count);
+        tx_drain(); assert(send_calls==1 && sent_message.kind==MESH_MESSAGE_BLE_LIST);
     } else if(!strcmp(mode,"scan_topic")) {
         mesh_config_assembler_t a={0};const char *topic="omk/node/020000000001/ble_scan/config";
         assert(mesh_wire_config_fragment(&a,topic,strlen(topic),"{",1,2,0)==0 && a.scan);

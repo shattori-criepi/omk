@@ -19,6 +19,14 @@ int main(int argc,char **argv) {
     assert(argc==2);unsigned c=(unsigned)atoi(argv[1]);ab_scan_t s;ab_scan_init(&s);
     ab_topology_t t=topology();ab_scan_topology(&s,&t,1000);ab_scan_ready(&s);settle(&s,1000);
     ab_plan_t p=plan();ab_metrics_t m;ab_metrics_init(&m);ab_metrics_context(&m,true,false,1000);
+    if(c==51) {
+        t.parent=false; ab_scan_topology(&s,&t,2000); settle(&s,31999); assert(s.running);
+        settle(&s,32000); assert(!s.running && s.paused);
+        t.parent=true; ab_scan_topology(&s,&t,33000); settle(&s,42999); assert(!s.running);
+        t.link_epoch++; ab_scan_topology(&s,&t,43000); settle(&s,52999); assert(!s.running);
+        settle(&s,53000); assert(s.running && !s.paused);
+        return 0;
+    }
     if(c<20) {
         assert(ab_scan_accept(&s,&p,1000)==AB_ACCEPTED);settle(&s,3000);assert(ab_scan_effective(&s)==1);
         if(c==0) {settle(&s,20000);assert(ab_scan_effective(&s)==2);settle(&s,40000);assert(ab_scan_effective(&s)==3);settle(&s,50000);assert(ab_scan_effective(&s)==0);assert(s.result==AB_APPLIED || s.result==AB_EXPIRED);}
@@ -32,7 +40,12 @@ int main(int argc,char **argv) {
         if(c==8) {p.epoch=2;p.cancel=true;p.count=0;p.accept_before_ms=5000;p.end_ms=0;assert(ab_scan_accept(&s,&p,4000)==AB_CANCELLED);settle(&s,4000);assert(ab_scan_effective(&s)==0);assert(ab_scan_accept(&s,&p,6000)==AB_DUPLICATE);}
         if(c==9) {t.started=false;ab_scan_topology(&s,&t,4000);t.started=true;ab_scan_topology(&s,&t,5000);settle(&s,10000);assert(s.plan_state==AB_PLAN_FINISHED);}
         if(c==10) {t.voting=true;ab_scan_topology(&s,&t,4000);settle(&s,4000);assert(s.plan_state==AB_PLAN_SUSPENDED);}
-        if(c==11) {enum ab_op op=ab_scan_tick(&s,20000);assert(op==AB_OP_STOP);for(unsigned i=0;i<100;i++)assert(ab_scan_tick(&s,22000+i*1000)==AB_OP_NONE);assert(s.timed_out && s.operation==AB_OP_STOP && s.desired==0);ab_scan_complete(&s,op,true,130000);settle(&s,130000);assert(ab_scan_effective(&s)==0);}
+        if(c==11) {
+            assert(ab_scan_tick(&s,20000)==AB_OP_STOP);
+            assert(!ab_scan_tick(&s,22000) && s.timed_out);
+            assert(!ab_scan_tick(&s,35000) && !s.operation);
+            settle(&s,40000); assert(ab_scan_effective(&s)==0);
+        }
         if(c==12) {enum ab_op op=ab_scan_tick(&s,20000);ab_scan_complete(&s,op,false,20001);for(unsigned i=0;i<100;i++)assert(ab_scan_tick(&s,22000+i)==AB_OP_NONE);assert(s.failed);}
         if(c==13) {ab_scan_complete(&s,AB_OP_STOP,true,4000);assert(s.running && ab_scan_effective(&s)==1);}
         if(c==14) {assert(ab_scan_tick(&s,50000)==AB_OP_STOP);assert(s.desired==0 && s.plan_state==AB_PLAN_FINISHED);}

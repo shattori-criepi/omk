@@ -17,7 +17,8 @@ static void test_review(const char *mode) {
         delivery_init(0);
         if(!strcmp(mode,"review_unknown_rootless")) {rootless(true);rootless(false);}
         else connected(false);
-        delivery_run(1000,180000,true,false);assert(!reselect_calls);
+        uint64_t due=!strcmp(mode,"review_unknown_rootless") ? 121000 : 181000;
+        delivery_run(1000,due-1000,true,false);assert(!reselect_calls);
         if(!strcmp(mode,"review_unknown_restored")) {
             delivery_root_event();delivery_run(181000,601000,true,true);assert(!reselect_calls);
         } else {
@@ -26,8 +27,8 @@ static void test_review(const char *mode) {
             mesh_wire_message_t m=delivery_reply(delivery_seq-4,120);
             uint8_t unknown[6]={0};assert(!receive_status_receipt(&m,unknown));
             assert(!receive_status_receipt(&m,delivery_root));
-            delivery_run(181000,181000,true,false);assert(reselect_calls==1);
-            delivery_run(182000,2001000,true,false);assert(reselect_calls==3);
+            delivery_run(due,due,true,false);assert(reselect_calls==1);
+            delivery_run(due+1000,2001000,true,false);assert(reselect_calls==7);
         }
     } else if(!strcmp(mode,"review_vote_lost")) {
         delivery_init(0);event(MESH_EVENT_VOTE_STARTED,NULL);

@@ -24,6 +24,8 @@ static int64_t fake_time = 123000000;
 static bool cadence, cadence_dirty;
 static jmp_buf cadence_done;
 static unsigned status_times[8], report_times[16], status_n, report_n;
+static unsigned rssi_reads;
+static int8_t parent_rssi = -67;
 static mesh_transport_status_t mesh_status = {
     .started = true, .parent_connected = true, .layer = 3,
     .parent_mac = {2,0,0,0,0,1}, .root_mac = {2,0,0,0,0,2}, .self_ap_mac = {2,0,0,0,0,3},
@@ -34,6 +36,12 @@ uint32_t esp_random(void) { return 0x1234abcd; }
 int64_t esp_timer_get_time(void) { return fake_time; }
 esp_reset_reason_t esp_reset_reason(void) { return fake_reset_reason; }
 void mesh_transport_get_status(mesh_transport_status_t *out) { *out = mesh_status; }
+bool mesh_transport_get_parent_rssi(const mesh_transport_status_t *status, int8_t *rssi_dbm) {
+    ++rssi_reads;
+    if (!status->parent_connected) return false;
+    *rssi_dbm = parent_rssi;
+    return true;
+}
 int node_identity_get_id_hex(char *out, size_t size) { snprintf(out, size, "020000000041"); return identity_error; }
 int xTaskCreate(void (*fn)(void *), const char *name, unsigned stack, void *arg, unsigned priority, TaskHandle_t *handle) {
     (void)fn; (void)name; (void)stack; (void)arg; (void)priority;
@@ -79,13 +87,29 @@ int mesh_transport_publish(mesh_message_kind_t kind, const char *payload, size_t
     ordering[order_length++] = 'P';
     return transport_error;
 }
+int mesh_transport_publish_ble_batch(const char *payload, size_t length, uint32_t epoch) {
+    assert(epoch == mesh_status.link_epoch);
+    return mesh_transport_publish(MESH_MESSAGE_BLE_RAW, payload, length);
+}
 static void reset_output(void) { publish_count = 0; order_length = 0; memset(ordering, 0, sizeof(ordering)); }
 static cJSON *last(void) { assert(publish_count); cJSON *p = cJSON_Parse(packets[publish_count - 1]); assert(p); return p; }
 static void number(cJSON *p, const char *key, double expected) { cJSON *v=cJSON_GetObjectItemCaseSensitive(p,key); assert(cJSON_IsNumber(v) && v->valuedouble==expected); }
 static void string(cJSON *p, const char *key, const char *expected) { cJSON *v=cJSON_GetObjectItemCaseSensitive(p,key); assert(cJSON_IsString(v) && !strcmp(v->valuestring,expected)); }
 static sen66_measurement_t sample(void) { return (sen66_measurement_t){.pm1_0_ug_m3=NAN,.pm2_5_ug_m3=2,.pm4_0_ug_m3=3,.pm10_0_ug_m3=4,.relative_humidity_percent=50,.temperature_celsius=23.5,.voc_index=100,.nox_index=INFINITY,.co2_ppm=600,.uptime_ms=1234,.sequence=42}; }
 static const uint8_t md[] = {2,0,0,0,0,4,0xf4,3,4,0x99,0x2c}, sd[] = {0x54,0,100};
-static int ble(void) { return node_messages_publish_ble_relay("020000000041","020000000004",-42,md,sizeof(md),sd,sizeof(sd)); }
+static int ble(void) {
+    static uint64_t ms = 1;
+    int before = publish_count;
+    batch_tick(ms);
+    const char *list = "{\"boot_id\":\"1234abcd1234abcd\",\"ids\":\"020000000004\"}";
+    /* The nonblocking test races the registration owner; config delivery is
+     * independently exercised before either thread starts. */
+    if (!block_apply) node_messages_handle_ble_list(list,strlen(list));
+    switchbot_relay_handle_observation(md, -42, md, sizeof(md), sd, sizeof(sd));
+    ms += 10000;
+    batch_tick(ms);
+    return before != publish_count ? ESP_OK : ESP_ERR_INVALID_STATE;
+}
 static void command(const char *s) { node_messages_handle_config(s, strlen(s)); }
 static void *allocate(size_t size) { if (allocations++ >= fail_at) return NULL; void *p=malloc(size); if(p) ++live_allocations; return p; }
 static void release(void *p) { if(p) { assert(live_allocations); --live_allocations; free(p); } }
@@ -98,13 +122,11 @@ static void validate_record(const char *payload, int kind) {
         cJSON *meta=cJSON_GetObjectItemCaseSensitive(p,"meta"); assert(cJSON_GetArraySize(meta)==3);
         assert(cJSON_IsNull(cJSON_GetObjectItemCaseSensitive(p,"nox_index")));
     } else if(kind==MESH_MESSAGE_BLE_RAW) {
-        assert(cJSON_GetArraySize(p)==10);
-        cJSON *a=cJSON_GetObjectItemCaseSensitive(p,"manufacturer_data"); assert(cJSON_GetArraySize(a)==1);
-        assert(cJSON_GetArraySize(cJSON_GetArrayItem(a,0))==2);
-        a=cJSON_GetObjectItemCaseSensitive(p,"service_data"); assert(cJSON_GetArraySize(a)==1);
-        assert(cJSON_GetArraySize(cJSON_GetArrayItem(a,0))==2);
+        number(p,"batch_v",1);
+        cJSON *rows=cJSON_GetObjectItemCaseSensitive(p,"rows"); assert(cJSON_GetArraySize(rows)==1);
+        assert(cJSON_GetArraySize(cJSON_GetArrayItem(rows,0))==5);
     } else {
-        assert(cJSON_GetArraySize(p)==(kind==MESH_MESSAGE_NODE_STATUS ? 32 : 12));
+        assert(cJSON_GetArraySize(p)==(kind==MESH_MESSAGE_NODE_STATUS ? 35 : 12));
         cJSON *a=cJSON_GetObjectItemCaseSensitive(p,"connected_sensors"); assert(cJSON_GetArraySize(a)==1);
     }
     cJSON_Delete(p);
@@ -120,6 +142,32 @@ static void allocation_failures(void) {
         assert(live_allocations==0);
         cJSON_InitHooks(NULL);
         for(int i=0;i<publish_count;i++) validate_record(packets[i],kinds[i]);
+    }
+}
+static void batch_limits(void) {
+    uint32_t digest;
+    const char wrong[]="{\"boot_id\":\"0000000000000000\",\"ids\":\"\"}";
+    node_messages_handle_ble_list(wrong, sizeof(wrong)-1);
+    assert(!switchbot_relay_digest(&digest));
+    char ids[16*12+1], config[300];
+    for(unsigned i=0;i<16;i++) snprintf(ids+i*12,13,"0200000000%02x",i);
+    snprintf(config,sizeof(config),"{\"boot_id\":\"%s\",\"ids\":\"%s\"}",boot_id,ids);
+    node_messages_handle_ble_list(config,strlen(config));
+    assert(switchbot_relay_digest(&digest) && !apply_count && !drop_count);
+    fake_time = 1000000;
+    batch_tick(fake_time/1000);
+    for(unsigned round=0; round<20; round++) {
+        uint8_t data[31]={2};
+        for(unsigned i=0;i<16;i++) {
+            data[5]=i;
+            switchbot_relay_handle_observation(data,-50,data,6+round,NULL,0);
+        }
+        fake_time+=10000000;
+        batch_tick(fake_time/1000);
+        assert(publish_count==1 && kinds[0]==MESH_MESSAGE_BLE_RAW);
+        cJSON *v=last(); assert(cJSON_IsArray(cJSON_GetObjectItemCaseSensitive(v,"rows")));
+        cJSON_Delete(v);
+        reset_output();
     }
 }
 static void config_cases(void) {
@@ -175,12 +223,14 @@ int main(int argc,char **argv) {
         cadence=true;cadence_dirty=!strcmp(argv[1],"cadence_dirty");fake_time=1000000;
         if(!setjmp(cadence_done))state_task(NULL);
         assert(status_n==3 && status_times[0]==1000 && status_times[1]==31000 && status_times[2]==61000);
+        assert(rssi_reads == status_n);
         if(cadence_dirty) {
             assert(report_n==7);
             for(unsigned i=0;i<report_n;i++)assert(report_times[i]==(i+1)*10000);
         } else assert(!report_n);
     }
     else if(!strcmp(argv[1],"allocations")) allocation_failures();
+    else if(!strcmp(argv[1],"batch_limits")) batch_limits();
     else if(!strcmp(argv[1],"config")) config_cases();
     else if(!strcmp(argv[1],"review_depth")) {
         assert(CJSON_NESTING_LIMIT==8);
@@ -198,7 +248,8 @@ int main(int argc,char **argv) {
         saved_revision=UINT32_MAX; status_seq=UINT32_MAX-1; fake_time=INT64_MAX;
         node_messages_set_sen66_connected(true);
         node_messages_set_sen66_diagnostics(UINT32_MAX,UINT32_MAX);
-        mesh_status.started=mesh_status.parent_connected=false; mesh_status.layer=INT_MIN;
+        mesh_status.layer=INT_MIN;
+        parent_rssi=INT8_MIN;
         memset(mesh_status.parent_mac,255,6); memset(mesh_status.root_mac,255,6); memset(mesh_status.self_ap_mac,255,6);
         mesh_status.parent_disconnect_count=mesh_status.root_change_count=UINT32_MAX;
         mesh_status.tx_accepted=mesh_status.tx_dropped=mesh_status.rx_dropped=UINT32_MAX;
@@ -209,13 +260,14 @@ int main(int argc,char **argv) {
         mesh_status.mqtt_pubacks=mesh_status.recovery_votes=mesh_status.recovery_demotions=UINT16_MAX;
         mesh_status.recovery_error=INT32_MIN;
         mesh_status.last_disconnect_valid=true; mesh_status.last_disconnect_reason=255; mesh_status.last_disconnect_rssi=INT8_MIN;
-        if(!strcmp(argv[1],"diagnostic_limits_null")) mesh_status.last_disconnect_valid=false;
+        if (previous_stall || !strcmp(argv[1],"diagnostic_limits_null")) mesh_status.last_disconnect_valid=false;
         if(!strncmp(argv[1],"registration_limits",19)) {
             bool ack=!strcmp(argv[1],"registration_limits_ack");
             publish(ack ? MESH_MESSAGE_REGISTRATION_ACK : MESH_MESSAGE_REGISTRATION_STATUS,
                     state_record(ack ? "rejected" : NULL));
             assert(publish_count==1);
         } else {
+            assert(switchbot_relay_apply("020000000004")); /* Ten-digit digest. */
             send_state(); assert(publish_count==2);
         }
         for(int i=0;i<publish_count;i++) puts(packets[i]);
@@ -253,11 +305,6 @@ int main(int argc,char **argv) {
         const char *invalid[]={"[]","null","{}","{\"protocol_version\":2,\"revision\":0,\"logical_id\":null}","{\"protocol_version\":2,\"revision\":1.5,\"logical_id\":null}","{\"protocol_version\":2,\"revision\":4294967296,\"logical_id\":null}","{\"protocol_version\":2,\"revision\":true,\"logical_id\":null}","{\"protocol_version\":2,\"revision\":8,\"logical_id\":\"bad/id\"}","{\"protocol_version\":2,\"revision\":8,\"logical_id\":\"\"}","{\"protocol_version\":2,\"revision\":8,\"logical_id\":[],\"other\":1}","{\"protocol_version\":2,\"revision\":8,\"logical_id\":null,\"revision\":9}","{\"protocol_version\":2,\"revision\":8,\"logical_id\":null}garbage"};
         for(size_t i=0;i<sizeof(invalid)/sizeof(*invalid);i++) command(invalid[i]); assert(!apply_count && !publish_count);
     } else if(!strcmp(argv[1],"limits")) {
-        uint8_t bytes[31]={0}; assert(node_messages_publish_ble_relay(identity,"bad",-1,bytes,1,NULL,0)==ESP_ERR_INVALID_ARG);
-        assert(node_messages_publish_ble_relay(identity,"020000000004",-128,bytes,1,NULL,0)==ESP_ERR_INVALID_ARG);
-        assert(node_messages_publish_ble_relay(identity,"020000000004",-1,bytes,32,NULL,0)==ESP_ERR_INVALID_ARG);
-        assert(node_messages_publish_ble_relay(identity,"020000000004",-1,NULL,1,NULL,0)==ESP_ERR_INVALID_ARG);
-        assert(node_messages_publish_ble_relay(identity,"020000000004",-1,bytes,31,bytes,31)==ESP_OK); assert(strlen(packets[0])<768);
         reset_output(); cJSON *huge=record(1,7); char text[MESH_TRANSPORT_PAYLOAD_MAX+1]; memset(text,'a',sizeof(text)-1); text[sizeof(text)-1]=0; cJSON_AddStringToObject(huge,"oversized",text); assert(publish(MESH_MESSAGE_SEN66,huge)==ESP_ERR_INVALID_SIZE && !publish_count);
         transport_error=ESP_FAIL; assert(node_messages_publish_sen66(saved_id,&s)==ESP_FAIL); transport_error=0; assert(node_messages_publish_sen66(saved_id,&s)==ESP_OK); cJSON *p=last(); number(cJSON_GetObjectItemCaseSensitive(p,"meta"),"enqueue_seq",1); cJSON_Delete(p);
     } else assert(0);

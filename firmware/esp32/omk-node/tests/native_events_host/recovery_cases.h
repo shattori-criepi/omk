@@ -96,13 +96,15 @@ static void test_parent(const char *mode) {
     if(!strcmp(mode,"rec_rootless") || !strcmp(mode,"rec_rootless_cleared")) rootless(true);
     else event(MESH_EVENT_PARENT_DISCONNECTED,NULL);
     recovery_tick(&r,&c); at_ms(150999); recovery_tick(&r,&c); assert(!reselect_calls);
-    if(!strcmp(mode,"rec_parent_natural")) reconnect_child();
+    if(!strcmp(mode,"rec_parent_natural")) { reconnect_child(); child_receipt_recovered(); }
     if(!strcmp(mode,"rec_parent_stale")) role_query_hook=demote_event; /* new parent, same child role */
     if(!strcmp(mode,"rec_parent_promote")) role_query_hook=reconnect_root;
     if(!strcmp(mode,"rec_rootless_cleared")) role_query_hook=reconnect_child;
     if(!strcmp(mode,"rec_parent_failure")) reselect_error=ESP_FAIL;
     at_ms(151000); recovery_tick(&r,&c);
-    bool acted=!strcmp(mode,"rec_parent") || !strcmp(mode,"rec_parent_failure") || !strcmp(mode,"rec_rootless");
+    /* A new association/rootless-clear without a receipt is still this outage. */
+    bool acted=!strcmp(mode,"rec_parent") || !strcmp(mode,"rec_parent_failure") || !strcmp(mode,"rec_rootless") ||
+               !strcmp(mode,"rec_parent_stale") || !strcmp(mode,"rec_rootless_cleared");
     assert(reselect_calls==(unsigned)acted && self_organized);
     if(!acted) return;
     at_ms(480999); recovery_tick(&r,&c); assert(reselect_calls==1);

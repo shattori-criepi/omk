@@ -97,7 +97,7 @@ native_recovery_action_t native_recovery_select(native_recovery_t *s,
             return REC_NODE_RESTART;
         }
         if (in->started && !in->voting && now >= in->inhibit_until && !in->recovery_busy &&
-            !s->call_requested && child_budget_available(s, now)) {
+            !s->call_requested && now >= s->mesh_after) {
             charge_child_budget(s, now);
             s->call_requested = true;
             s->child_causes = REC_CHILD_TX_STALL | REC_CHILD_CALL_STALL |
@@ -106,7 +106,7 @@ native_recovery_action_t native_recovery_select(native_recovery_t *s,
         }
         /* Keep the relay's final-restart path unchanged. Other Nodes must
          * retain ordinary TX_STALL retries, even if the early API never ran.
-         * The shared cooldown and hour budget also include the early request. */
+         * The shared cooldown and QUALITY budget also include the early request. */
         if (in->restart_allowed) return REC_NONE;
     }
     if (in->recovery_busy || !in->started || in->voting || now < in->inhibit_until) return REC_NONE;
@@ -124,6 +124,17 @@ native_recovery_action_t native_recovery_select(native_recovery_t *s,
             return REC_CHILD_RESELECT;
         }
     }
+    /* Parent events can arrive every few seconds, including failed associations.
+     * Only proven communication closes this outage, not another link epoch.
+     * Like legacy parent-loss recovery, retry at the mesh cooldown indefinitely. */
+    if (!in->root && in->child_outage && now >= in->child_outage_since_ms &&
+        now - in->child_outage_since_ms >= 120000 + s->jitter_ms && now >= s->mesh_after) {
+        if (in->sdk_busy && !call_due) return REC_NONE;
+        charge_child_budget(s, now);
+        s->child_causes = REC_CHILD_OUTAGE |
+                         (call_due ? REC_CHILD_TX_STALL | REC_CHILD_CALL_STALL : 0);
+        return REC_CHILD_RESELECT;
+    }
     if (now - s->episode_ms < 120000 + s->jitter_ms) return REC_NONE;
     unsigned causes = 0;
     if(in->quality_bad && !in->root && in->parent && !in->rootless)
@@ -132,12 +143,12 @@ native_recovery_action_t native_recovery_select(native_recovery_t *s,
         causes |= REC_CHILD_TX_STALL;
     if (s->delivery_watching && now - s->delivery_since_ms >= NATIVE_RECOVERY_DELIVERY_STALL_MS + s->jitter_ms)
         causes |= REC_CHILD_DELIVERY_STALL;
-    /* Do not spend the shared cooldown/budget on a QUALITY repair that can
-     * only wait for the outstanding send. Keep observing TX until its normal
-     * deadline permits parent reselection without waiting for that call. */
-    if ((causes & REC_CHILD_QUALITY) && !(causes & REC_CHILD_TX_STALL) && in->sdk_busy)
+    /* Do not charge cooldown for work the sender gate cannot execute yet.
+     * TX_STALL retains its escape from an outstanding SDK call. */
+    if (causes && !(causes & REC_CHILD_TX_STALL) && in->sdk_busy)
         return REC_NONE;
-    if (causes && child_budget_available(s, now)) {
+    bool stalled = (causes & (REC_CHILD_TX_STALL | REC_CHILD_DELIVERY_STALL)) != 0;
+    if (causes && now >= s->mesh_after && (stalled || child_budget_available(s, now))) {
         charge_child_budget(s, now);
         s->child_causes = causes;
         /* A stuck send cannot drain for REPAIR_QUIET, even with bad quality. */

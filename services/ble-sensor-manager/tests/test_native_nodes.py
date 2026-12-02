@@ -562,3 +562,150 @@ def test_relay_new_boot_retires_sen66_boot_and_sequence_wraps(manager):
     manager.handle_relay_mqtt(f"omk-relay/{NODE}/ble/raw", json.dumps(relay).encode())
     sen66(manager, seq=1)
     assert len(measurements(manager)) == 2
+
+
+def test_ble_allowlist_reconciles_from_disk_on_live_heartbeat(manager):
+    import zlib
+    from omk_ble.models import RegisteredSensor
+    key = "020000000042"
+    sensor = RegisteredSensor("switchbot:" + key, "th-1", "environment", "switchbot",
+                              "temperature_humidity_sensor", "", "", True)
+    manager.registry.register(sensor)
+    digest = zlib.crc32(key.encode("ascii"))
+    report(manager, kind="status", is_root=False, ble_digest=None)
+    assert configs(manager) == [{"boot_id": "0000000000000001", "ids": key}]
+    report(manager, kind="status", is_root=False, ble_digest=digest, seq=2)
+    assert len(configs(manager)) == 1
+    manager.update_registered_sensor(sensor.device_key, {**sensor.as_dict(), "enabled": False})
+    assert configs(manager)[-1]["ids"] == ""
+    # Simulate a lost downlink and a new MQTT connection.
+    manager.mqtt_nodes_connected()
+    report(manager, kind="status", is_root=False, ble_digest=digest, seq=3)
+    assert configs(manager)[-1]["ids"] == "" and len(configs(manager)) == 3
+    restarted = BleManager(manager.registry, Publisher(), node_registry=manager.node_registry)
+    report(restarted, kind="status", is_root=False, ble_digest=0, seq=4)
+    assert not configs(restarted)
+    report(restarted, kind="status", is_root=False, ble_digest=None, boot_id="0000000000000002")
+    assert configs(restarted) == [{"boot_id": "0000000000000002", "ids": ""}]
+
+
+@pytest.mark.parametrize("kind,model,md,sd", [
+    ("motion", "motion_sensor", "376c0001", "734064000002"),
+    ("contact", "contact_sensor", "705c00530051c1", "64006401068f053d81"),
+])
+def test_batch_state_order_duplicate_peers_age_and_revocation(manager, kind, model, md, sd):
+    from omk_ble.models import RegisteredSensor
+    key = "020000000040"
+    sensor = RegisteredSensor("switchbot:" + key, "test-1", kind, "switchbot", model, "", "", True)
+    manager.registry.register(sensor)
+    active = key + md
+    idle = key + md[:2] + ("2c" if kind == "motion" else "4c") + md[4:]
+    rows = [[key, -40, age, data, sd] for age, data in [(30_000, active), (10_050, idle), (1000, active)]]
+
+    def send(peer, seq, observations=rows, size=None):
+        value = {"protocol_version": 2, "node_id": peer, "relay_node_id": peer, "revision": 0,
+                 "boot_id": "0123456789abcdef", "seq": seq, "batch_v": 1, "rows": observations}
+        raw = json.dumps(value, separators=(",", ":")).encode()
+        manager.handle_relay_mqtt(f"omk-relay/{peer}/ble/raw", raw.ljust(size or len(raw)))
+
+    send(NODE, 1, [[key, -40, 30_001, active, sd]])
+    assert not manager._mqtt.messages
+    send(NODE, 1, size=1025)
+    assert not manager._mqtt.messages
+    send(NODE, 1, size=1024)
+    published = manager._mqtt.messages
+    assert [p[kind + "_state"] for _, p, _ in published] == [1, 0, 1]
+    assert [p["measured_at"] for _, p, _ in published] == [
+        (manager.clock[0]-timedelta(milliseconds=r[2])).isoformat(timespec="milliseconds") for r in rows]
+    assert manager.observations[sensor.device_key].received_at == manager.clock[0].isoformat(timespec="milliseconds")
+    send(NODE, 1)
+    manager.clock[0] += timedelta(seconds=3)
+    # Older transitions received later from another Node cannot roll back state.
+    send(OTHER, 1, [[key, -40, 5000, idle, sd]])
+    assert len(published) == 3
+
+    send(NODE, 2, [[key, -40, 0, idle, sd]])
+    manager.clock[0] += timedelta(seconds=6)
+    # Only B saw open/motion five seconds after A's closed/idle, then closed/idle.
+    send(OTHER, 2, [[key, -40, 1000, active, sd], [key, -40, 0, idle, sd]])
+    assert [p[kind + "_state"] for _, p, _ in published] == [1, 0, 1, 0, 1, 0]
+    manager.update_registered_sensor(sensor.device_key, {**sensor.as_dict(), "enabled": False})
+    send(NODE, 3)
+    assert len(published) == 6
+    manager.delete_registered_sensor(sensor.device_key)
+    send(OTHER, 3)
+    assert len(published) == 6
+
+
+def test_batch_direct_freshness_uses_arrival_clock(manager):
+    from omk_ble.models import RegisteredSensor
+    from omk_ble.switchbot import decode
+    key = "020000000040"
+    sensor = RegisteredSensor("switchbot:" + key, "th-1", "environment", "switchbot",
+                              "temperature_humidity_sensor", "", "", True)
+    manager.registry.register(sensor)
+    md = key + "3903069838"
+    manager.record_advertisement(decode(key, -50, {0x0969: bytes.fromhex(md)}, {},
+                                        manager.clock[0].isoformat(), sensor.model))
+    value = {"protocol_version": 2, "node_id": NODE, "relay_node_id": NODE, "boot_id": "0000000000000001",
+             "seq": 1, "revision": 0, "batch_v": 1, "rows": [[key,-50,9000,md,""]]}
+    topic = f"omk-relay/{NODE}/ble/raw"
+    manager.clock[0] += timedelta(milliseconds=29999)
+    manager.handle_relay_mqtt(topic, json.dumps(value).encode())
+    assert len(manager._mqtt.messages) == 1
+    manager.clock[0] += timedelta(milliseconds=1)
+    value["seq"] += 1
+    manager.handle_relay_mqtt(topic, json.dumps(value).encode())
+    assert [p["source"] for _, p, _ in manager._mqtt.messages] == ["direct", "relay"]
+
+
+def test_incomplete_or_oversized_ble_list_does_not_interrupt_heartbeat(manager, caplog):
+    from omk_ble.models import RegisteredSensor
+    sensors = [RegisteredSensor(f"switchbot:{i:012x}", f"th-{i}", "environment", "switchbot",
+                               "temperature_humidity_sensor", "", "", True).as_dict() for i in range(65)]
+    for seq, contents in enumerate([json.dumps({"sensors": sensors}), "[]"], start=1):
+        manager.registry.path.write_text(contents)
+        report(manager, kind="status", is_root=False, ble_digest=None, seq=seq)
+        assert not configs(manager)
+        assert manager.node_registry.list()[NODE]["heartbeat_seq"] == seq
+    assert "65 enabled SwitchBot devices (limit 64)" in caplog.text
+    manager.registry.path.write_text(json.dumps({"sensors": sensors[:64]}))
+    report(manager, kind="status", is_root=False, ble_digest=None, seq=3)
+    [snapshot] = configs(manager)
+    assert len(snapshot["ids"]) == 64 * 12 and len(json.dumps(snapshot)) < 1024
+
+
+def test_switchbot_registration_and_activation_limit(manager, monkeypatch):
+    from fastapi import HTTPException
+    from omk_ble.models import RegisteredSensor, DecodedAdvertisement
+
+    monkeypatch.setattr(ble_main, "manager", manager)
+    sensors = [RegisteredSensor(f"switchbot:{i:012x}", f"th-{i}", "environment", "switchbot",
+                                "temperature_humidity_sensor", "", "", True).as_dict() for i in range(63)]
+    manager.registry.path.write_text(json.dumps({"sensors": sensors}))
+    report(manager, kind="status", is_root=False, ble_digest=None)
+    for i in (63, 64):
+        key = f"switchbot:{i:012x}"
+        manager.setup_candidates[key] = DecodedAdvertisement(key, "switchbot", "temperature_humidity_sensor",
+                                                             "environment", -40, manager.clock[0].isoformat())
+        manager._setup_candidate_order.append(key)
+        request = ble_main.RegisterRequest(device_key=key, sensor_id=f"th-{i}", display_name=f"Sensor {i}")
+        if i == 63:
+            assert ble_main.register(request)["enabled"]
+            assert len(configs(manager)[-1]["ids"]) == 64 * 12
+        else:
+            before = manager.registry.path.read_bytes()
+            with pytest.raises(HTTPException) as error:
+                ble_main.register(request)
+            assert error.value.status_code == 400 and manager.registry.path.read_bytes() == before
+            assert ble_main.register(request.model_copy(update={"enabled": False}))["enabled"] is False
+
+    update = ble_main.UpdateSensorRequest(sensor_id="renamed", display_name="Renamed", enabled=True)
+    before = manager.registry.path.read_bytes()
+    with pytest.raises(HTTPException) as error:
+        ble_main.update_sensor(key, update)
+    assert error.value.status_code == 400 and manager.registry.path.read_bytes() == before
+    ble_main.update_sensor(sensors[0]["device_key"], ble_main.UpdateSensorRequest(
+        sensor_id="th-0", display_name="Disabled", enabled=False))
+    assert ble_main.update_sensor(key, update)["enabled"]
+    assert len(configs(manager)[-1]["ids"]) == 64 * 12

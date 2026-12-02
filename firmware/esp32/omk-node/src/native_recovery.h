@@ -17,7 +17,7 @@
 #define NATIVE_RECOVERY_RECEIPT_FRESH_MS 120000U
 
 enum { REC_CHILD_TX_STALL = 1U, REC_CHILD_DELIVERY_STALL = 2U, REC_CHILD_QUALITY = 4U,
-       REC_CHILD_CALL_STALL = 8U };
+       REC_CHILD_CALL_STALL = 8U, REC_CHILD_OUTAGE = 16U };
 
 /* Policy only; one worker selects and executes, revalidating before each API.
  * Monotonic 64-bit milliseconds. Cooldowns survive role/lease generations. */
@@ -32,6 +32,9 @@ typedef struct {
     bool voting;
     uint64_t inhibit_until, last_ack_ms, demand_since_ms, disconnected_since_ms;
     bool weak_parent_losses;
+    /* First unresolved child outage; link epochs and API success do not reset it. */
+    bool child_outage;
+    uint64_t child_outage_since_ms;
     bool tx_demand;
     uint32_t tx_progress;
     bool delivery_demand;
@@ -57,8 +60,9 @@ typedef struct {
     uint32_t delivery_epoch, delivery_generation;
     uint64_t delivery_since_ms, delivery_observed_ms;
     unsigned child_causes; /* Selected A/B causes; zero for legacy P1 recovery. */
-    /* Shared A/B sliding-hour budget, retained across link/role changes and
-     * successes. Legacy parent-loss/rootless/weak-link recovery is preserved. */
+    /* Sliding-hour budget for QUALITY repair, retained across link/role changes
+     * and successes. Communication outages retain the shared cooldown but must
+     * not wait an hour for another attempt. All A/B attempts still charge it. */
     uint64_t tx_attempt_ms[NATIVE_RECOVERY_TX_ATTEMPTS];
     unsigned tx_attempt_count;
     /* One early request per actual SDK call; survives Mesh link epochs. */

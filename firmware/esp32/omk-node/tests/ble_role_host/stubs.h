@@ -6,6 +6,7 @@
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_BT_STATUS_SUCCESS 0
+#define ESP_BT_STATUS_FAIL 1
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
 #define ESP_LOGE(...) ((void)0)

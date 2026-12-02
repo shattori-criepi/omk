@@ -16,7 +16,6 @@ static const uint8_t SERVICE_UUID_LE[16] = {0x01,0x51,0x7b,0x7d,0xe7,0x95,0x37,0
 static bool controller_started;
 static bool bluedroid_started;
 void discovery_ble_set_mesh_role(bool root) { ab_runtime_role(root); }
-static bool accept_scan_result(void) { return ab_runtime_receiving(); }
 /* ESP-IDF GAP API accepts a non-const pointer for these immutable settings. */
 static esp_ble_adv_params_t discovery_adv_params = {
     .adv_int_min = 0x80,
@@ -91,12 +90,17 @@ static void gap_callback(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *p
         ESP_LOGI(TAG, "Active SwitchBot scan start complete status=%d",
                  param->scan_start_cmpl.status);
     } else if (event == ESP_GAP_BLE_SCAN_STOP_COMPLETE_EVT) {
-        ab_runtime_complete(AB_OP_STOP, param->scan_stop_cmpl.status == ESP_BT_STATUS_SUCCESS);
+        /* IDF 6.0.1 legacy scan: bta_dm_ble_scan maps BTM_WRONG_MODE
+         * (discovery already idle) to BTA_FAILURE. On this BLE-capable S3
+         * it is the sole non-started return of BTM_BleScan(FALSE).
+         * A rejected API call or missing callback never enters this path. */
+        int status = param->scan_stop_cmpl.status;
+        ab_runtime_complete(AB_OP_STOP, status == ESP_BT_STATUS_SUCCESS || status == ESP_BT_STATUS_FAIL);
         ESP_LOGI(TAG, "Active SwitchBot scan stop complete status=%d",
                  param->scan_stop_cmpl.status);
     } else if (event == ESP_GAP_BLE_SCAN_RESULT_EVT &&
                param->scan_rst.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT) {
-        if (accept_scan_result()) log_switchbot_advertisement(param);
+        if (ab_runtime_scan_result()) log_switchbot_advertisement(param);
     }
 }
 
