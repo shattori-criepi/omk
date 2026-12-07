@@ -1,8 +1,8 @@
 # OMK ESP32 Node
 
-AtomS3 Liteの開発版はNative ESP-WIFI-MESHでSEN66の計測とSwitchBot BLE中継を行います。非RootはBLE観測と計測をMeshで送り、Rootは自機の計測と子NodeのデータをGatewayのMQTTへ渡します。Rootは子NodeからのBLE観測を中継する間、自機のBLEスキャンを休止します。[通信方式と運用上の制約](../../../docs/decisions/esp-wifi-mesh-node-networking.md)
+AtomS3 Lite用ファームウェアはNative ESP-WIFI-MESHでSEN66の計測とSwitchBot BLE中継を行います。非RootはBLE観測と計測をMeshで送り、Rootは自機の計測と子NodeのデータをGatewayのMQTTへ渡します。Rootは子NodeからのBLE観測を中継する間、自機のBLEスキャンを休止します。[通信方式と運用上の制約](../../../docs/decisions/esp-wifi-mesh-node-networking.md)
 
-## 開発版のBLE中継と再接続
+## BLE中継と再接続
 
 Gatewayは有効なSwitchBot物理IDをソートし、小文字12桁hexを連結したASCII列のCRC32をNodeの30秒heartbeat（`ble_digest`、未同期はnull）と照合します。変更・不一致時に `omk/node/<node_id>/ble_list/config` へ対象の `boot_id` と `ids` を1通送ります。登録一覧はRAMのみで64台まで、同時追跡は16台です。65台目の登録・有効化はGatewayがHTTP 400で拒否します。既存の登録情報が上限を超えている場合は警告を記録して配布を見送り、Nodeは直前の完全な一覧を使用します。初回同期前は中継を待ちます。
 
@@ -10,21 +10,11 @@ Gatewayは有効なSwitchBot物理IDをソートし、小文字12桁hexを連結
 
 SDK標準の親RSSI監視は `cnx_rssi=-80 dBm`、監視期間60秒で有効にし、他の親選択パラメータはSDKの値を保持します。非Rootの通信途絶開始時刻はepochから分離し、重複切断通知・再接続・復旧API成功では更新しません。途絶後に生成したstatusに対する検証済みRoot receiptで回復を確認します。親切断・Root不在の途絶が120〜150秒続くと親再選択を判定し、投票中などの抑制と5分＋jitterの実行間隔を守ります。未解消の通信途絶・送信停止・receipt停止はこの間隔で再試行を継続し、品質劣化のみの修復には直近1時間3回の制限を残します。SEN66計測とBLE中継の処理は継続します。
 
-## 2026年11月の実機運用版
+## 配布ファームウェア
 
-| 項目 | 確認内容 |
-| --- | --- |
-| アプリ | `V2D-P1-stable-p1`、ESP32-S3、ESP-IDF 6.0.1 |
-| 実機に書き込んだBIN | 1,586,288 bytes、SHA-256 `d04f6d1de04834941574ff61d44c40c0758d53dd41f52ba3c06a001c5163ab2a` |
-| 対応するELF | SHA-256 `0a47b6df2d6f743c23b713a87fa61c1467fe9205d05dcd73f7a61b3c185c7d97`（BIN内の値と一致） |
-| ソース | `5f39da5e47bf6dadcb1b4df11b74d58df7d66379`。EVOに保存されたソース140ファイルが一致 |
-| 実機 | 11月22日にSEN66-001、SEN66-002、階段下、階段上の4台へ導入。書き込み時のハッシュ検証出力はSEN66-001で確認、残る3台は作業者の完了記録による |
+Dashboardの初回セットアップと再セットアップは、Gatewayで取得した `main` の `prebuilt/atom-s3-lite/` にある配布ファームウェアを使います。同じMeshに参加させるNodeはNative Mesh版に揃えてください。
 
-EVOの保存ソースを当時の実効設定・依存関係で再ビルドし、バイナリの長さとアプリ本体を照合しました。保存BINとの差は埋め込みELFハッシュとイメージ末尾の検証情報に限られました。mainはこの通常構成を採用しています。試験時に有効だった通信の計数・観測処理はビルドに含まれます。実機で無効だったpanic採取機構とその専用パーティションは除外しました。
-
-統合後のソースも同じESP-IDFビルド条件で照合しました。実機BINと各セグメントのアドレス・長さは一致し、ELFハッシュと末尾の検証情報を除く差は13バイトでした。逆アセンブルで、いずれも `main.c` の `ESP_ERROR_CHECK` に渡すソース行番号の変更と確認しました。PlatformIOの通常ビルドも成功し、生成したパーティションテーブルは実機版のビルド成果物と一致しました。
-
-Dashboardの初回・再セットアップは、この4台で使用した `V2D-P1-stable-p1` のアプリBINを書き込みます。Gatewayでこの配布版を含むmainを取得してください。同じMeshに参加させるNodeはNative Mesh版に揃えます。[配布ファイルの由来](prebuilt/atom-s3-lite/provenance.json)・[第三者通知](prebuilt/atom-s3-lite/THIRD_PARTY_NOTICES.md)
+配布ファイルのサイズとSHA-256は[manifest.json](prebuilt/atom-s3-lite/manifest.json)、ビルドの由来と実環境試験の結果は[provenance.json](prebuilt/atom-s3-lite/provenance.json)を参照してください。第三者ソフトウェアの許諾は[第三者通知](prebuilt/atom-s3-lite/THIRD_PARTY_NOTICES.md)に記載しています。
 
 ## 有線センサの識別（M4）
 

@@ -78,7 +78,7 @@ OMKで動作確認している推奨構成は次のとおりです。
 
 ## OMKを開発する
 
-mainのAtomS3 Lite用ソースは、2026年11月に4台で稼働を確認したNative Mesh版です。Dashboardの初回セットアップと再セットアップには、その4台に書き込んだ `V2D-P1-stable-p1` を配布しています。[運用版の識別とビルド](firmware/esp32/omk-node/README.md)
+DashboardでAtomS3 Liteを初回セットアップ・再セットアップすると、Gatewayで取得した `main` に同梱されているNative Meshファームウェアを書き込みます。現行の配布ファームウェアの確認方法は[Nodeの配布ファームウェア](firmware/esp32/omk-node/README.md#配布ファームウェア)を参照してください。
 
 - [アーキテクチャ](docs/developer/architecture.md)
 - [開発ガイド](docs/developer/development.md)

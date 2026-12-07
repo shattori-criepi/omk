@@ -21,7 +21,25 @@
     "linker_map": "Third-party archive members match the preceding inventory. The inventory normalizes PlatformIO's .o suffix to .obj for esp-idf component archives. The archive paths reflect the managed-component names in the current link map. OMK sources are linked as project objects."
   },
   "field_validation": {
-    "status": "pending"
+    "status": "completed",
+    "distribution_commit": "af705cbc156fef419033545e6b979a32aed3dcdf",
+    "started_at": "2026-12-01T19:15:00+09:00",
+    "ended_at": "2026-12-07T14:24:00+09:00",
+    "duration_hours_approx": 139,
+    "node_count": 4,
+    "nodes_with_unintended_restarts": 0,
+    "sen66_one_minute_reception_percent": {
+      "SEN66-001": 100,
+      "SEN66-002": 100
+    },
+    "non_root_node_count": 3,
+    "non_root_nodes_with_successful_autonomous_recovery": 3,
+    "ble_relay": {
+      "non_root_nodes_with_relay": 3,
+      "messages_received": 585,
+      "counted_through": "2026-12-07T14:26:00+09:00"
+    },
+    "notes": "motion-001 had one reception gap of approximately 15 hours. Its relationship to these changes remains undetermined."
   },
   "bootloader": {
     "origin": "Retained published ESP32-S3 bootloader; prior segment provenance and license inventory at b7cf402d.",
