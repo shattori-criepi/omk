@@ -53,8 +53,8 @@ not activate the AP, so an SSH connection is not switched unexpectedly.
 Options:
   --dry-run       Show the proposed configuration without changing anything.
   --print-config  Print the resolved configuration (the PSK is always masked).
-  --prepare       Prepare an inactive profile and AP socket proxies. This always
-                  suppresses activation requested through the environment.
+  --prepare       Prepare the profile and AP socket proxies without activation.
+                  At the default AP address, set up chrony for host and AP time sync.
   --start-proxies Start prepared sockets after loopback backend migration.
   --activate      Hand the prepared profile to the independent worker.
   --yes           Confirm profile changes and --activate non-interactively.
@@ -285,8 +285,8 @@ network_manager_ready() {
 ensure_direct_dependencies() {
   local package
   local -a missing=()
-  for package in nftables network-manager iw; do
-    dpkg-query -W -f='${db:Status-Abbrev}' "${package}" 2>/dev/null | grep -q '^ii' || missing+=("${package}")
+  for package in "$@"; do
+    dpkg-query -W -f='${db:Status-Abbrev}' "${package}" 2>/dev/null | grep -q '^[ih]i' || missing+=("${package}")
   done
   if ((${#missing[@]})); then
     log "Installing direct AP dependencies: ${missing[*]}"
@@ -294,6 +294,22 @@ ensure_direct_dependencies() {
     omk_apt "${SUDO[@]}" apt-get install -y "${missing[@]}"
   else
     log "Direct AP dependencies are already installed."
+  fi
+}
+
+configure_ap_ntp() {
+  local source="${OMK_ROOT}/services/chrony/omk-ap.conf"
+  local target="/etc/chrony/conf.d/omk-ap.conf"
+
+  ensure_direct_dependencies chrony
+  if ! "${SUDO[@]}" systemctl is-enabled --quiet chrony.service; then
+    "${SUDO[@]}" systemctl enable chrony.service
+  fi
+  if "${SUDO[@]}" cmp -s "${source}" "${target}"; then
+    "${SUDO[@]}" systemctl start chrony.service
+  else
+    "${SUDO[@]}" install -D -m 0644 "${source}" "${target}"
+    "${SUDO[@]}" systemctl restart chrony.service
   fi
 }
 
@@ -432,8 +448,8 @@ if [[ "${DRY_RUN}" != yes ]]; then
     command -v sudo >/dev/null 2>&1 || fail "sudo is required when this script is not run as root."
     SUDO=(sudo)
   fi
-  command -v apt-get >/dev/null 2>&1 || fail "apt-get is required to install NetworkManager, nftables, and iw."
-  ensure_direct_dependencies
+  command -v apt-get >/dev/null 2>&1 || fail "apt-get is required to install the OMK AP dependencies."
+  ensure_direct_dependencies nftables network-manager iw
   network_manager_ready
   if nmcli connection show "${CONNECTION_NAME}" >/dev/null 2>&1; then
     EXISTING=yes
@@ -506,7 +522,20 @@ fi
 if ((${#CHANGES[@]} > 0)); then
   log "Planned profile changes (PSK is never displayed):"
   printf '  - %s\n' "${CHANGES[@]}"
-  confirm "Apply these NetworkManager profile changes?" || { log "No changes applied."; exit 0; }
+  if ! confirm "Apply these NetworkManager profile changes?"; then
+    [[ "${PREPARE}" != yes ]] || fail 'Required AP preparation was declined.'
+    log "No changes applied."
+    exit 0
+  fi
+fi
+
+# Installing chrony can replace the host time daemon. Do this only during
+# standard AP preparation, after confirmation and before changing the profile.
+if [[ "${PREPARE}" == yes && "${IPV4_ADDRESS}" == "${DEFAULT_IPV4_ADDRESS}" ]]; then
+  configure_ap_ntp
+fi
+
+if ((${#CHANGES[@]} > 0)); then
   [[ "${EXISTING}" == no ]] || snapshot_existing
   if [[ "${NEEDS_PSK}" == yes ]]; then
     if [[ -z "${PSK}" ]]; then generate_psk; fi

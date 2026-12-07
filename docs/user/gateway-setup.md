@@ -122,6 +122,8 @@ cd ~/projects/omk
 
 OMK APはGateway・Node・管理端末をつなぐローカルネットワークです。PCやNodeのインターネット通信はGateway経由では転送しません。外部通信はGateway自身がOnyxを使うため、AP側端末の通信でSORACOM回線を意図せず消費しません。
 
+OMK APに接続した端末は、NTPサーバにGatewayのアドレス`192.168.50.1`を指定して時刻を同期できます。
+
 有効化するとPiの内蔵Wi-FiはOMK専用となり、既存Wi-Fiから切断されます。**切り替え前に、PCのSORACOMユーザーコンソールで対象SIMのセッション状態が「オンライン」になっていることを確認してください。** つながらなければ[「トラブルシューティング」](troubleshooting.md#onyxで外部通信できない)を確認してから進みます。Onyx設定で`Optional external DNS/HTTPS reachability check failed`等の`WARNING`が出た場合も、後続のダウンロードに必要な外部通信を復旧してからAPを有効化します。SIMの「オンライン」だけでは外部通信まで確認できません。
 
 実行中の確認には、表示された順に答えます。設定済みの項目では一部の確認が省略される場合があります。
