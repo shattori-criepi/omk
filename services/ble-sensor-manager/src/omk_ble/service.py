@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import asyncio
 import json
 import logging
@@ -7,7 +8,7 @@ import math
 import os
 from threading import Lock, RLock
 from time import monotonic
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 import paho.mqtt.client as mqtt
@@ -17,12 +18,13 @@ from .native_nodes import NODE_AVAILABLE_SECONDS, NativeNodeControl, native_regi
 from .node_registry import NodeRegistry
 from .omk_node import decode as decode_omk_node
 from .registry import SensorRegistry
-from .switchbot import decode, device_key_for, unconfirmed_model_options, unconfirmed_registration_candidate
+from .switchbot import METER_SERVICE_UUID, decode, device_key_for, unconfirmed_model_options, unconfirmed_registration_candidate
 
 LOGGER = logging.getLogger(__name__)
 ENVIRONMENT_PUBLISH_INTERVAL_SECONDS = 10.0
 STATE_PUBLISH_INTERVAL_SECONDS = 10.0
 POWER_PUBLISH_INTERVAL_SECONDS = 10.0
+BATCH_MAX_AGE_MS = 30_000
 DIRECT_FRESHNESS_SECONDS = 30.0
 # Discovery advertises every 80–100 ms; use the existing direct BLE tolerance.
 NODE_DISCOVERY_FRESHNESS_SECONDS = DIRECT_FRESHNESS_SECONDS
@@ -62,6 +64,7 @@ class BleManager(NativeNodeControl):
         # updates never affect position during a session.
         self.observations: dict[str, DecodedAdvertisement] = {}
         self.node_observations: dict[str, DecodedAdvertisement] = {}
+        self._last_relay_state_observed: dict[str, float] = {}
         self._previous_motion_state: dict[str, int] = {}
         self._previous_contact_state: dict[str, int] = {}
         self._last_environment_publish_at: dict[str, float] = {}
@@ -140,7 +143,8 @@ class BleManager(NativeNodeControl):
             LOGGER.exception("Ignoring malformed BLE advertisement")
 
     def record_advertisement(self, decoded: DecodedAdvertisement, *, source: str = "direct",
-                             relay_node_id: str | None = None) -> None:
+                             relay_node_id: str | None = None, age_ms: int = 0,
+                             received_mono: float | None = None) -> None:
         """Record an advertisement without ever reordering setup candidates."""
         # BlueZ and MQTT callbacks run on separate threads.
         with self._advertisement_lock:
@@ -159,7 +163,8 @@ class BleManager(NativeNodeControl):
                 # Always replace the complete snapshot: RSSI, receive time, values,
                 # raw packet, and visual highlighting all use the latest packet.
                 self.setup_candidates[decoded.device_key] = decoded
-            self._publish_if_registered(decoded, sensor, source=source, relay_node_id=relay_node_id)
+            self._publish_if_registered(decoded, sensor, source=source, relay_node_id=relay_node_id, age_ms=age_ms,
+                                        received_mono=received_mono)
 
     def node_list(self) -> list[dict[str, Any]]:
         now = self._now_provider()
@@ -384,7 +389,7 @@ class BleManager(NativeNodeControl):
 
     def handle_relay_mqtt(self, topic: str, payload: bytes, *, retain: bool = False) -> None:
         """Reconstruct a raw observation and use the normal SwitchBot decoder."""
-        if len(payload) > 768:
+        if len(payload) > 1024:
             LOGGER.warning("Ignoring oversized relay MQTT payload topic=%s", topic)
             return
         parts = topic.split("/")
@@ -396,19 +401,30 @@ class BleManager(NativeNodeControl):
             return
         try:
             value = json.loads(payload.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             LOGGER.warning("Ignoring invalid relay MQTT JSON topic=%s", topic)
             return
         if not isinstance(value, dict):
             LOGGER.warning("Ignoring non-object relay MQTT payload topic=%s", topic)
             return
-        if value.get("protocol_version") == 1 and len(payload) > 512:
-            return
-        observation = self._parse_relay_observation(value, relay_node_id)
-        if observation is None:
-            LOGGER.warning("Ignoring invalid relay MQTT fields topic=%s", topic)
-            return
-        address, rssi, manufacturer_data, service_data = observation
+        batch = "batch_v" in value
+        if batch:
+            if (type(value["batch_v"]) is not int or value["batch_v"] != 1
+                    or value.get("protocol_version") != 2 or "boot_id" not in value
+                    or value.get("relay_node_id") != relay_node_id or retain or not self.node_registry):
+                return
+            rows = self._parse_batch(value.get("rows"))
+            if not rows:
+                return
+        else:
+            if len(payload) > (512 if value.get("protocol_version") == 1 else 768):
+                return
+            observation = self._parse_relay_observation(value, relay_node_id)
+            if observation is None:
+                return
+            rows = [(0, observation)]
+        received_mono = self._monotonic_provider()
+        received = self._now_provider().isoformat(timespec="milliseconds") if batch else now_iso()
         # Full native envelopes share boot history with SEN66 and heartbeat.
         # Earlier BLE relays provide only identity and advertisement fields.
         native_envelope = value["protocol_version"] == 2 and "boot_id" in value
@@ -419,14 +435,33 @@ class BleManager(NativeNodeControl):
                 if retain or not self._accept_telemetry(relay_node_id, node, value, "relay", fields):
                     return
                 self.node_registry.update(relay_node_id, **fields)
-        decoded = decode(address, rssi, manufacturer_data, service_data, now_iso(),
-                         model_hint=self._registered_model_hint(address, manufacturer_data))
-        if decoded is None or decoded.sensor_type == "unknown":
-            LOGGER.debug("Ignoring unknown SwitchBot raw relay packet from node_id=%s", relay_node_id)
-            return
-        if self.node_registry and not native_envelope:
-            self.node_registry.update(relay_node_id, relay_last_seen_at=now_iso())
-        self.record_advertisement(decoded, source="relay", relay_node_id=relay_node_id)
+        for age_ms, (address, rssi, manufacturer_data, service_data) in rows:
+            decoded = decode(address, rssi, manufacturer_data, service_data, received,
+                             model_hint=self._registered_model_hint(address, manufacturer_data))
+            if decoded is None or decoded.sensor_type == "unknown":
+                continue
+            if self.node_registry and not native_envelope:
+                self.node_registry.update(relay_node_id, relay_last_seen_at=received)
+            self.record_advertisement(decoded, source="relay", relay_node_id=relay_node_id, age_ms=age_ms,
+                                      received_mono=received_mono)
+
+    @staticmethod
+    def _parse_batch(rows: Any) -> list:
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 32:
+            return []
+        observations = []
+        for row in rows:
+            if not isinstance(row, list) or len(row) != 5:
+                return []
+            address, rssi, age, md, sd = row
+            if (not BleManager._node_id_valid(address) or type(rssi) is not int or not -127 <= rssi <= 20
+                    or type(age) is not int or not 0 <= age <= BATCH_MAX_AGE_MS or not (md or sd)
+                    or any(not isinstance(x, str) or len(x) > 62 or len(x) % 2
+                           or any(c not in "0123456789abcdef" for c in x) for x in (md, sd))):
+                return []
+            observations.append((age, (address, rssi, {0x0969: bytes.fromhex(md)} if md else {},
+                                        {METER_SERVICE_UUID: bytes.fromhex(sd)} if sd else {})))
+        return sorted(observations, key=lambda item: -item[0])
 
     @staticmethod
     def _parse_relay_observation(value: dict[str, Any], relay_node_id: str) -> tuple[str, int, dict[int, bytes], dict[str, bytes]] | None:
@@ -471,12 +506,6 @@ class BleManager(NativeNodeControl):
             LOGGER.error("Cannot read BLE registry for model hint: %s", error)
             return None
         return sensor.model if sensor else None
-
-    @staticmethod
-    def _switchbot_device_key_valid(value: Any) -> bool:
-        prefix = "switchbot:"
-        return (isinstance(value, str) and value.startswith(prefix) and len(value) == len(prefix) + 12 and
-                all(character in "0123456789abcdef" for character in value[len(prefix):]))
 
     @staticmethod
     def _environment_values_valid(temperature_c: Any, humidity: Any) -> bool:
@@ -570,7 +599,9 @@ class BleManager(NativeNodeControl):
             vendor=candidate.vendor, model=candidate.model, location=request.get("location", ""),
             display_name=request["display_name"], enabled=bool(request.get("enabled", True)),
         )
-        registered = self.registry.register(sensor)
+        with self._advertisement_lock:
+            registered = self.registry.register(sensor)
+        self._sync_ble_lists()
         if request.get("confirmed_model"):
             self.observations[candidate.device_key] = candidate
         # Remove it immediately; remaining candidates retain their order.
@@ -597,31 +628,51 @@ class BleManager(NativeNodeControl):
 
     def update_registered_sensor(self, device_key: str, request: dict[str, Any]) -> RegisteredSensor:
         """Update logical registry fields; observations remain keyed by device_key."""
-        return self.registry.update(
-            device_key,
-            sensor_id=request["sensor_id"], display_name=request["display_name"],
-            location=request.get("location", ""), enabled=bool(request["enabled"]),
-        )
+        with self._advertisement_lock:
+            updated = self.registry.update(device_key, sensor_id=request["sensor_id"],
+                display_name=request["display_name"], location=request["location"], enabled=bool(request["enabled"]))
+        self._sync_ble_lists()
+        return updated
 
     def delete_registered_sensor(self, device_key: str) -> RegisteredSensor:
-        """Unregister a physical device without deleting observations or history."""
-        return self.registry.delete(device_key)
+        with self._advertisement_lock:
+            removed = self.registry.delete(device_key)
+            self._last_relay_state_observed.pop(device_key, None)
+        self._sync_ble_lists()
+        return removed
+
+    def _stale_relay_state(self, observation: DecodedAdvertisement, observed: float) -> bool:
+        if observation.sensor_type not in {"motion", "contact"}:
+            return False
+        key = observation.device_key
+        last = self._last_relay_state_observed.get(key)
+        if last is not None and observed < last:
+            return True
+        self._last_relay_state_observed[key] = observed
+        return False
 
     def _publish_if_registered(self, advertisement: DecodedAdvertisement, sensor: RegisteredSensor | None, *,
-                               source: str, relay_node_id: str | None) -> None:
+                               source: str, relay_node_id: str | None, age_ms: int = 0,
+                               received_mono: float | None = None) -> None:
         if sensor is None or not self._observation_is_valid(advertisement, sensor):
             return
-        now = self._monotonic_provider()
+        now = self._monotonic_provider() if received_mono is None else received_mono
         if source == "direct":
             # This is observation freshness, deliberately independent from
             # canonical rate limiting and whether a value changed.
             self._last_direct_observation_at[sensor.device_key] = now
+            self._last_relay_state_observed.pop(sensor.device_key, None)
         elif source == "relay":
             last_direct = self._last_direct_observation_at.get(sensor.device_key)
             if last_direct is not None and now - last_direct < DIRECT_FRESHNESS_SECONDS:
                 return
+            if not sensor.enabled or self._stale_relay_state(advertisement, now - age_ms / 1000):
+                return
             # Keep sensor health current even when the MQTT publish is rate-limited.
             self.observations[sensor.device_key] = advertisement
+            if age_ms:
+                measured = datetime.fromisoformat(advertisement.received_at) - timedelta(milliseconds=age_ms)
+                advertisement = replace(advertisement, received_at=measured.isoformat(timespec="milliseconds"))
         else:
             return
         source_switched = self._last_canonical_source.get(sensor.device_key) not in (None, source)

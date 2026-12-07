@@ -25,7 +25,7 @@ bool mesh_wire_is_fresh(uint64_t queued_ms, uint64_t now_ms) {
 }
 
 static bool valid_kind(unsigned kind) {
-    return kind >= MESH_MESSAGE_SEN66 && kind <= MESH_MESSAGE_MEASUREMENT;
+    return kind >= MESH_MESSAGE_SEN66 && kind <= MESH_MESSAGE_BLE_LIST;
 }
 
 bool mesh_wire_encode(const mesh_wire_message_t *m, uint8_t *buffer,
@@ -67,24 +67,27 @@ bool mesh_wire_decode(const uint8_t *buffer, size_t length, mesh_wire_message_t 
     return true;
 }
 
-bool mesh_wire_config_topic(const char *topic, size_t length, char node_id[13]) {
+static bool node_topic(const char *topic, size_t length, const char *suffix, char id[13]) {
     static const char prefix[] = "omk/node/";
-    static const char suffix[] = "/registration/config";
-    if (!topic || !node_id || length != sizeof(prefix) - 1 + 12 + sizeof(suffix) - 1 ||
-        memcmp(topic, prefix, sizeof(prefix) - 1) ||
-        memcmp(topic + sizeof(prefix) - 1 + 12, suffix, sizeof(suffix) - 1)) return false;
-    memcpy(node_id, topic + sizeof(prefix) - 1, 12);
-    node_id[12] = '\0';
-    return mesh_wire_valid_node_id(node_id);
+    size_t prefix_len = sizeof(prefix)-1, suffix_len = strlen(suffix);
+    if (!topic || !id || length != prefix_len + 12 + suffix_len ||
+        memcmp(topic, prefix, prefix_len) || memcmp(topic + prefix_len + 12, suffix, suffix_len))
+        return false;
+    memcpy(id, topic + prefix_len, 12);
+    id[12] = 0;
+    return mesh_wire_valid_node_id(id);
 }
 
-bool mesh_wire_scan_topic(const char *topic,size_t length,char node_id[13]) {
-    static const char prefix[]="omk/node/",suffix[]="/ble_scan/config";
-    if(!topic || !node_id || length!=sizeof(prefix)-1+12+sizeof(suffix)-1 ||
-       memcmp(topic,prefix,sizeof(prefix)-1) ||
-       memcmp(topic+sizeof(prefix)-1+12,suffix,sizeof(suffix)-1)) return false;
-    memcpy(node_id,topic+sizeof(prefix)-1,12); node_id[12]=0;
-    return mesh_wire_valid_node_id(node_id);
+bool mesh_wire_config_topic(const char *topic, size_t length, char id[13]) {
+    return node_topic(topic, length, "/registration/config", id);
+}
+
+bool mesh_wire_scan_topic(const char *topic, size_t length, char id[13]) {
+    return node_topic(topic, length, "/ble_scan/config", id);
+}
+
+static bool list_topic(const char *topic, size_t length, char id[13]) {
+    return node_topic(topic, length, "/ble_list/config", id);
 }
 
 int mesh_wire_config_fragment(mesh_config_assembler_t *a,
@@ -96,9 +99,10 @@ int mesh_wire_config_fragment(mesh_config_assembler_t *a,
         a->valid = false;
         a->received = 0;
         a->scan=mesh_wire_scan_topic(topic,topic_length,a->message.node_id);
+        bool list = list_topic(topic, topic_length, a->message.node_id);
         if (!total || total > (a->scan ? 512U : MESH_TRANSPORT_PAYLOAD_MAX) ||
-            (!a->scan && !mesh_wire_config_topic(topic, topic_length, a->message.node_id))) return -1;
-        a->message.kind = MESH_MESSAGE_CONFIG;
+            (!list && !a->scan && !mesh_wire_config_topic(topic, topic_length, a->message.node_id))) return -1;
+        a->message.kind = list ? MESH_MESSAGE_BLE_LIST : MESH_MESSAGE_CONFIG;
         a->message.length = (uint16_t)total;
         a->valid = true;
     }
@@ -110,7 +114,8 @@ int mesh_wire_config_fragment(mesh_config_assembler_t *a,
     }
     if (offset && topic_length) {
         char id[13];
-        if (!(a->scan ? mesh_wire_scan_topic(topic, topic_length, id) : mesh_wire_config_topic(topic, topic_length, id)) || strcmp(id, a->message.node_id)) {
+        if (!(a->message.kind == MESH_MESSAGE_BLE_LIST ? list_topic(topic, topic_length, id) :
+              a->scan ? mesh_wire_scan_topic(topic, topic_length, id) : mesh_wire_config_topic(topic, topic_length, id)) || strcmp(id, a->message.node_id)) {
             a->valid = false;
             return -1;
         }

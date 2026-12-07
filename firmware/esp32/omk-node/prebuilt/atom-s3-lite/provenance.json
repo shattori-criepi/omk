@@ -1,44 +1,27 @@
 {
   "schema_version": 1,
-  "source_commit": "a95c6f7cfd32602f128530f89739a05220e31923",
-  "source_commit_semantics": "Main commit integrating the field-tested application source.",
+  "source_commit": "cba452e6ac60fd5186c6392f66f55b137cf6d31c",
+  "source_commit_semantics": "Commit recording the application source used in the local PlatformIO build. The build preceded the commit.",
   "app": {
     "version": "V2D-P1-stable-p1",
     "chip": "esp32s3",
     "idf": "6.0.1",
     "segments": 6,
-    "bytes": 1586288,
-    "sha256": "d04f6d1de04834941574ff61d44c40c0758d53dd41f52ba3c06a001c5163ab2a",
-    "elf_sha256": "0a47b6df2d6f743c23b713a87fa61c1467fe9205d05dcd73f7a61b3c185c7d97",
-    "origin": "Original standalone application from the stable-p1 build on EVO, copied byte for byte.",
-    "original_source_commit": "5f39da5e47bf6dadcb1b4df11b74d58df7d66379",
-    "matching_source_files": 140,
-    "effective_sdkconfig_sha256": "20b22dfec413bb87a9ec49bbceedd142d85e027ad2475801adf5ae3f0df3e68f",
-    "app_linker_map_sha256": "cfbab71c6bfe13819f0492a972eb8baea7cc95477906dfb7eb1e040f41052db6",
+    "bytes": 1591376,
+    "sha256": "4117f19dd4188113ccb4a2d2684e8b7bea54909929d9442ceb87b0010487a7b6",
+    "elf_sha256": "388263bf9d6f0be4e4d5a42ab0ab76b6c93da0f5a339848469dc3b926501b2aa",
+    "origin": "Existing atom-s3-lite PlatformIO release build, copied byte for byte for field validation.",
+    "effective_sdkconfig_header_sha256": "96249102acb948546058ba7b9e733e47c8144c337e674034f367c08bd96d8eb8",
+    "app_linker_map_sha256": "9cdd7ed2cc4c81e8e4ec0d0060b473821396f9ee8795458717771add63ad78c2",
     "compiler": "Xtensa GCC 15.2.0",
-    "dependencies_lock_sha256": "72bc3aead638f13737ae854f4d157cb35fcf2a2914d879284f6197470c134fdb"
+    "dependencies_lock_sha256": "f4786e8e4e4ec7496e4c33f5834ac56444359b8d424131422e6d89d710c40430"
   },
   "source_verification": {
-    "record": "firmware/esp32/omk-node/README.md at a95c6f7cfd32602f128530f89739a05220e31923",
-    "original_rebuild": "Same length and application payload apart from the embedded ELF hash and trailing image verification data.",
-    "integrated_rebuild": "Segment addresses and lengths match. Apart from the embedded ELF hash and trailing verification data, 13 bytes differ, identified by disassembly as source line numbers passed to ESP_ERROR_CHECK in main.c."
+    "build_lock": "The local dependencies.lock differed from the source commit only in manifest_hash. Dependency versions and component hashes were identical.",
+    "linker_map": "Third-party archive members match the preceding inventory. The inventory normalizes PlatformIO's .o suffix to .obj for esp-idf component archives. The archive paths reflect the managed-component names in the current link map. OMK sources are linked as project objects."
   },
   "field_validation": {
-    "flashed_on": "2026-11-22",
-    "offset": "0x10000",
-    "flashed_file": "omk_node_stable_p1.bin",
-    "nodes": [
-      "SEN66-001",
-      "SEN66-002",
-      "階段下",
-      "階段上"
-    ],
-    "evidence": "Operator confirmed completion on all four nodes. Hash of data verified was recorded for SEN66-001; individual logs for the other three are unavailable.",
-    "operation_dates_jst": [
-      "2026-11-22",
-      "2026-11-23"
-    ],
-    "scope": "Application-only update. No combined three-segment Dashboard flash was performed for this release."
+    "status": "pending"
   },
   "bootloader": {
     "origin": "Retained published ESP32-S3 bootloader; prior segment provenance and license inventory at b7cf402d.",
@@ -48,7 +31,7 @@
     "compatibility": "ESP-IDF 6.0.1, ESP32-S3, DIO 80 MHz, 8 MB; reads the partition table at 0x8000 and the unencrypted factory app at 0x10000. The additional omk_diag data partition is outside the factory app."
   },
   "partition_table": {
-    "origin": "stable-p1 build, partition_table/partition-table.bin; matches the integrated Native Mesh layout.",
+    "origin": "The existing published partition table matches the current build byte for byte.",
     "bytes": 3072,
     "sha256": "c84baba69bc7918a7c502e171045cdcb4e8faa3db25a38c005e72dbace5dbea8",
     "entries": [
@@ -218,7 +201,7 @@
       ]
     },
     {
-      "archive": "esp-idf/cjson/libcjson.a",
+      "archive": "esp-idf/espressif__cjson/libespressif__cjson.a",
       "package": "SPDXRef-cjson",
       "members": [
         "cJSON.c.obj"
@@ -801,21 +784,21 @@
       ]
     },
     {
-      "archive": "esp-idf/mqtt/lib/mqtt_outbox/libmqtt_outbox_lib.a",
+      "archive": "esp-idf/espressif__mqtt/lib/mqtt_outbox/libmqtt_outbox_lib.a",
       "package": "SPDXRef-mqtt",
       "members": [
         "mqtt_outbox.c.obj"
       ]
     },
     {
-      "archive": "esp-idf/mqtt/lib/mqtt_utils/libmqtt_utils_lib.a",
+      "archive": "esp-idf/espressif__mqtt/lib/mqtt_utils/libmqtt_utils_lib.a",
       "package": "SPDXRef-mqtt",
       "members": [
         "mqtt_utils.c.obj"
       ]
     },
     {
-      "archive": "esp-idf/mqtt/libmqtt.a",
+      "archive": "esp-idf/espressif__mqtt/libespressif__mqtt.a",
       "package": "SPDXRef-mqtt",
       "members": [
         "mqtt_client.c.obj",
@@ -892,40 +875,6 @@
         "spi_flash_oct_flash_init.c.obj",
         "spi_flash_os_func_app.c.obj",
         "spi_flash_os_func_noos.c.obj"
-      ]
-    },
-    {
-      "archive": "esp-idf/src/libsrc.a",
-      "package": "SPDXRef-OMK-Node",
-      "members": [
-        "ble_scan_command.c.obj",
-        "ble_scan_metrics.c.obj",
-        "ble_scan_runtime.c.obj",
-        "ble_scan_trial.c.obj",
-        "diag_core.c.obj",
-        "diag_store.c.obj",
-        "diag_usb.c.obj",
-        "discovery_ble.c.obj",
-        "gateway_credentials.c.obj",
-        "main.c.obj",
-        "mesh_credentials.c.obj",
-        "mesh_diag.c.obj",
-        "mesh_probe.c.obj",
-        "mesh_session.c.obj",
-        "mesh_transport.c.obj",
-        "mesh_wire.c.obj",
-        "native_recovery.c.obj",
-        "native_restart.c.obj",
-        "node_identity.c.obj",
-        "node_messages.c.obj",
-        "node_registration.c.obj",
-        "sen66_sensor.c.obj",
-        "sensor_driver.c.obj",
-        "sensor_drivers.c.obj",
-        "sensor_manager.c.obj",
-        "switchbot_relay.c.obj",
-        "usb_provisioning.c.obj",
-        "wifi_station.c.obj"
       ]
     },
     {
@@ -1302,8 +1251,8 @@
   "distribution_file_sha256": {
     "THIRD_PARTY_NOTICES.md": "c1238ece9413b7df263223743bafc9f40701fd577b88a880fb1bd121dfc614aa",
     "bootloader.bin": "8fc701ed4b0d2e3ef6373c98d950440aa0eee4d8017ae634935b3e68e9389ce5",
-    "firmware.bin": "d04f6d1de04834941574ff61d44c40c0758d53dd41f52ba3c06a001c5163ab2a",
-    "manifest.json": "5de008113e394577607ad3f5e59de9f85337e78e88cabe11b736deea8858d502",
+    "firmware.bin": "4117f19dd4188113ccb4a2d2684e8b7bea54909929d9442ceb87b0010487a7b6",
+    "manifest.json": "d4864b17779285bbe5d4b5aa184dbd60b9ab1dd11c8b1e120dea0602f6b79532",
     "partitions.bin": "c84baba69bc7918a7c502e171045cdcb4e8faa3db25a38c005e72dbace5dbea8"
   }
 }

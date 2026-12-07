@@ -195,6 +195,10 @@ def test_contact_invalid_service_cannot_fall_back_to_manufacturer(service):
     unknown(packet("704c00530051c1", service, "contact_sensor"))
 
 
+def test_contact_rejects_short_manufacturer_and_invalid_service():
+    unknown(packet("7c0f001104", "64406407007500f812", "contact_sensor"))
+
+
 @pytest.mark.parametrize("watts", [0, 0.1, 4.1, 5.5, 173.2])
 @pytest.mark.parametrize("state", [0, 0x80])
 @pytest.mark.parametrize("flags", [0, 0x10, 0x16])
@@ -249,6 +253,39 @@ class Publisher:
 
     def publish(self, topic, payload, **kwargs):
         self.messages.append((topic, json.loads(payload)))
+
+
+def test_contact_timeout_with_short_manufacturer_publishes_from_callback(tmp_path, monkeypatch):
+    registry = SensorRegistry(tmp_path / "sensors.json")
+    registry.register(RegisteredSensor(
+        "switchbot:" + IDENTITY, "contact-001", "contact", "switchbot", "contact_sensor", "", "ドア",
+    ))
+    publisher = Publisher()
+    clock = 0.0
+    received_at = NOW
+    manager = BleManager(registry, publisher, monotonic_provider=lambda: clock)
+    monkeypatch.setattr("omk_ble.service.now_iso", lambda: received_at)
+
+    # pySwitchbot tests/test_adv_parser.py::test_parse_advertisement_data_contact.
+    # The six-byte identity is replaced by the synthetic test address.
+    manufacturer_data, service_data = fields("7c0f001104", "64406405007500f812")
+    device = SimpleNamespace(address=ADDRESS)
+    advertisement = SimpleNamespace(rssi=-50, manufacturer_data=manufacturer_data, service_data=service_data)
+
+    topic = "omk/contact-001/contact"
+    initial = {"device_id": "contact-001", "measured_at": NOW, "contact_state": 1, "source": "direct"}
+    manager._on_detection(device, advertisement)
+    assert publisher.messages == [(topic, initial)]
+
+    clock = 9.0
+    received_at = "2026-09-10T00:00:09+00:00"
+    manager._on_detection(device, advertisement)
+    assert publisher.messages == [(topic, initial)]
+
+    clock = 10.0
+    received_at = "2026-09-10T00:00:10+00:00"
+    manager._on_detection(device, advertisement)
+    assert publisher.messages == [(topic, initial), (topic, {**initial, "measured_at": received_at})]
 
 
 def relay_json(md, sd):

@@ -78,10 +78,13 @@ static void v2_test(const char *mode) {
     event(MESH_EVENT_PARENT_DISCONNECTED,NULL); v2_tick(180001); v2_tick(180002);
     if(!strcmp(mode,"v2_restore_failure")) {
         v2_tick(181002); v2_tick(182002);
-        assert(repair.phase==REPAIR_LATCHED && !recovery_gate && !state.status.recovery_ok);
+        assert(repair.phase==REPAIR_IDLE && restore_due && !recovery_gate && !state.status.recovery_ok);
         unsigned restores=restore_calls;
-        for(uint64_t t=183002;t<4000000;t+=1000) v2_tick(t);
-        assert(restore_calls==restores && disconnect_calls==1 && !connect_calls); return;
+        mesh_quality_view_t q={0};
+        at_ms(482001); assert(!repair_tick(&q) && restore_calls==restores);
+        restore_error=ESP_OK;
+        at_ms(482002); assert(!repair_tick(&q) && restore_calls==restores+1 && self_organized);
+        assert(!restore_due && !recovery_gate && disconnect_calls==1); return;
     }
     assert(self_organized && !recovery_gate && connect_calls==1 && state.status.recovery_ok==1);
     assert(repair.phase==REPAIR_LINK);

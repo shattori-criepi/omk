@@ -355,11 +355,9 @@ def _decode_selected(
             return None
     if model == "presence_sensor":
         return _decode_presence_sensor_data(company, None)
-    # Up to six bytes can carry identification only. Motion is an exception:
-    # service type 0x73 identifies the model, while OMK captures show its
-    # manufacturer status changing later than the service snapshot. A malformed
-    # manufacturer payload therefore falls back to already validated service
-    # data; it never changes the selected model.
+    # Up to six manufacturer bytes can carry identification only. Motion and
+    # Contact can fall back to validated service data if the manufacturer
+    # payload cannot provide a valid state.
     manufacturer_result = None
     if company is not None and len(company) > 6:
         if model == "temperature_humidity_sensor" and service_result is not None:
@@ -368,7 +366,7 @@ def _decode_selected(
         else:
             manufacturer_result = MANUFACTURER_DECODERS[model](company)
         if manufacturer_result is None or not _values_valid(manufacturer_result[2]):
-            if model == "motion_sensor" and service_result is not None:
+            if model in {"motion_sensor", "contact_sensor"} and service_result is not None:
                 return service_result
             return None
     if model == "motion_sensor":

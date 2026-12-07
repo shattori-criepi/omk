@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import json
 import logging
+import zlib
 from typing import Any
 
 import paho.mqtt.client as mqtt
+
+from .registry import MAX_ENABLED_SWITCHBOT, RegistryError, enabled_switchbot_ids
 
 LOGGER = logging.getLogger(__name__)
 NODE_AVAILABLE_SECONDS = 120.0
@@ -32,6 +35,38 @@ class NativeNodeControl:
         # One Paho receipt per Node, not another delivery queue. Paho handles
         # unacknowledged MQTT delivery; we only retry missing endpoint applies.
         self._config_publications: dict[str, tuple[int, Any, float]] = {}
+
+        # Only live, supporting children advertise ble_digest. A fresh heartbeat
+        # replaces optimistic publication state after a lost Mesh downlink.
+        self._ble_peers: dict[str, tuple[str, int | None]] = {}
+
+    def _sync_ble_lists(self, only: str | None = None) -> None:
+        with self._node_registration_lock:
+            peers = [only] if only else list(self._ble_peers)
+            if not peers:
+                return
+            try:
+                sensors = self.registry.list()
+            except (OSError, RegistryError) as error:
+                LOGGER.warning("BLE list unavailable: %s", error)
+                return
+            ids = sorted(enabled_switchbot_ids(sensors))
+            if len(ids) > MAX_ENABLED_SWITCHBOT:
+                LOGGER.warning("BLE list contains %d enabled SwitchBot devices (limit %d); skipping sync",
+                               len(ids), MAX_ENABLED_SWITCHBOT)
+                return  # Preserve the last complete list.
+            keys = "".join(ids)
+            digest = zlib.crc32(keys.encode("ascii"))
+            for peer in peers:
+                boot, previous = self._ble_peers[peer]
+                if digest == previous:
+                    continue
+                payload = json.dumps({"boot_id": boot, "ids": keys}, separators=(",", ":"))
+                try:
+                    self._publish_node(f"omk/node/{peer}/ble_list/config", payload, qos=1, retain=False)
+                    self._ble_peers[peer] = boot, digest
+                except RuntimeError:
+                    pass  # Next live heartbeat reconciles from the registry.
 
     def _publish_node(self, topic: str, payload: str | bytes, *, qos: int, retain: bool) -> Any:
         if self._mqtt is None or not self._mqtt.is_connected():
@@ -110,6 +145,7 @@ class NativeNodeControl:
         """Repopulate retained pending intent after broker/Gateway reconnect."""
         with self._node_registration_lock:
             self._node_availability.clear()
+            self._ble_peers.clear()
             self._config_publications.clear()
             if self.node_registry:
                 for node_id, node in self.node_registry.list().items():
@@ -186,6 +222,13 @@ class NativeNodeControl:
             if heartbeat:
                 if retain or not self._accept_heartbeat(current, value, activity):
                     return
+                digest = value.get("ble_digest")
+                if ("ble_digest" in value and value.get("is_root") is False
+                        and (digest is None or uint32(digest))):
+                    self._ble_peers[node_id] = value["boot_id"], digest
+                    self._sync_ble_lists(node_id)
+                else:
+                    self._ble_peers.pop(node_id, None)
             revision = value["revision"]
             # Migrate only unversioned intent, never manufacture an assignment
             # from the legacy applied ID. A legacy revoke remains a tombstone.

@@ -72,10 +72,11 @@ enum ab_op ab_runtime_tick(uint16_t *window) {
     if(completion_op) {
         /* Completion mailbox is consumed by the sole GAP owner. Evaluate a
          * late callback at its actual time before clearing the pending API. */
-        ab_scan_tick(&scan,completion_ms);
+        uint64_t timeout = scan.op_since + AB_GAP_MS;
+        ab_scan_tick(&scan, completion_ms < timeout ? completion_ms : timeout);
         uint8_t before=scan.result;
         ab_scan_complete(&scan,(enum ab_op)completion_op,completion_ok,completion_ms);
-        dirty=true;
+        dirty |= completion_ok || before != scan.result;
         if(before!=scan.result || completion_op==AB_OP_START) event_changed(completion_ms,scan.max_epoch);
         completion_op=0;
     }
@@ -99,6 +100,13 @@ bool ab_runtime_receiving(void) {
     portENTER_CRITICAL(&ab_lock);
     bool valid=ab_scan_effective(&scan)<AB_PRESETS;
     portEXIT_CRITICAL(&ab_lock); return valid;
+}
+bool ab_runtime_scan_result(void) {
+    portENTER_CRITICAL(&ab_lock);
+    if (scan.off_stop_failures >= 2) scan.off_stop_failures = 1;
+    bool valid = ab_scan_effective(&scan) < AB_PRESETS;
+    portEXIT_CRITICAL(&ab_lock);
+    return valid;
 }
 enum ab_result ab_runtime_command(const char *payload,size_t length,const uint8_t source[6]) {
     ab_command_t command;

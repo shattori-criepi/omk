@@ -47,6 +47,19 @@ class CollectorTests(unittest.TestCase):
             lines = output.read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.loads(line)["topic"] for line in lines], ["omk/a", "omk/b"])
 
+    def test_node_heartbeat_rssi_is_preserved_in_jsonl(self) -> None:
+        topic = "omk/node/020000000041/status"
+        payloads = [{"rssi_dbm": -67, "rssi_valid": True}, {"rssi_dbm": 0, "rssi_valid": False}]
+        selector = BleRouteSelector()
+        with tempfile.TemporaryDirectory() as directory:
+            writer = JsonlWriter(Path(directory))
+            for payload in payloads:
+                record = build_record(Message(json.dumps(payload).encode(), topic), self.received_at)
+                self.assertTrue(should_store_record(record, selector, 0.0))
+                self.assertTrue(writer.write(record, self.received_at))
+            lines = (Path(directory) / "2026" / "07" / "30.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(line)["payload"] for line in lines], payloads)
+
     def test_latest_writer_saves_each_supported_topic_with_full_record(self) -> None:
         cases = {
             "omk/broute-001/power": ("broute_power.json", {"device_id": "broute-001", "net_power_w": 3}),

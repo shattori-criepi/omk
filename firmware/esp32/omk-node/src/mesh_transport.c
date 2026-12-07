@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_mesh.h"
+#include "esp_mesh_internal.h"
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
 #include "esp_timer.h"
@@ -65,6 +66,8 @@ typedef struct {
     bool repeated_loss;
     bool tx_stall, delivery_stall, quality_bad;
     bool call_stall;
+    bool child_outage;
+    uint32_t child_outage_id;
     uint32_t call_id;
     uint32_t tx_progress, delivery_progress, local_generation;
     uint8_t parent_bssid[6];
@@ -139,6 +142,12 @@ typedef struct {
     uint32_t tx_offer_epoch, tx_offer_generation, tx_progress;
     delivery_state_t delivery;
     uint32_t delivery_generation;
+    /* Unresolved outage survives failed associations, short reconnections and
+     * recovery API success. Only a validated, post-outage Root receipt clears
+     * it (or leaving the child role / stopping Mesh). Guarded by state_lock. */
+    bool child_outage;
+    uint32_t child_outage_id;
+    uint64_t child_outage_since_ms;
     /* Last three weak losses of this role and BSSID, independent of epochs.
      * Expiry of the five-minute window is also the stability reset. */
     uint64_t parent_loss_ms[3];
@@ -181,7 +190,7 @@ static mesh_tx_pacing_t tx_pacing; /* mesh_sender only, never copied into task s
 static mesh_quality_t quality;
 /* Include kind 8/downlinks in physical serialization, not ordinary progress. */
 static bool sdk_busy, recovery_gate;
-enum { REPAIR_IDLE, REPAIR_QUIET, REPAIR_DISCONNECT, REPAIR_RESTORE, REPAIR_LINK, REPAIR_VERIFY, REPAIR_LATCHED };
+enum { REPAIR_IDLE, REPAIR_QUIET, REPAIR_DISCONNECT, REPAIR_RESTORE, REPAIR_LINK, REPAIR_VERIFY };
 /* MQTT owner only. No API or wait in the SDK event callback. */
 static struct {
     recovery_request_t request;
@@ -191,6 +200,9 @@ static struct {
     uint64_t deadline, retry_after, healthy_since;
     int32_t result;
 } repair;
+/* MQTT/recovery task owns this deadline. Leave the ordinary controller
+ * available while waiting after repeated RESTORE failures. */
+static uint64_t restore_due;
 static esp_netif_t *netif_sta;
 static char own_id[13];
 static uint8_t own_mac[6];
@@ -273,6 +285,7 @@ void mesh_transport_get_status(mesh_transport_status_t *status) {
     if (!status) return;
     portENTER_CRITICAL(&state_lock);
     *status = state.status;
+    status->link_epoch = state.session.epoch;
     status->started = state.session.started;
     status->parent_connected = state.session.parent_connected;
     status->is_root = state.session.is_root;
@@ -288,6 +301,25 @@ void mesh_transport_get_status(mesh_transport_status_t *status) {
     else
         memset(status->root_mac, 0, sizeof(status->root_mac));
     portEXIT_CRITICAL(&state_lock);
+}
+
+bool mesh_transport_get_parent_rssi(const mesh_transport_status_t *status, int8_t *rssi_dbm) {
+    const uint8_t unknown[6] = {0};
+    if (!status->started || !status->parent_connected ||
+        !memcmp(status->parent_mac, unknown, sizeof(unknown))) return false;
+
+    /* The STA association is the upstream Mesh AP, or the Gateway AP on Root. */
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
+        memcmp(ap.bssid, status->parent_mac, sizeof(ap.bssid))) return false;
+
+    /* Reject a topology transition during the SDK read, including reconnects
+     * to the same BSSID. Leave the SDK read outside the critical section. */
+    portENTER_CRITICAL(&state_lock);
+    bool current = state.session.epoch == status->link_epoch;
+    portEXIT_CRITICAL(&state_lock);
+    if (current) *rssi_dbm = ap.rssi;
+    return current;
 }
 
 void mesh_transport_drop_pending(void) {
@@ -310,7 +342,8 @@ void mesh_transport_drop_pending(void) {
     xQueueReset(local_registration);
 }
 
-esp_err_t mesh_transport_publish(mesh_message_kind_t kind, const char *payload, size_t length) {
+static esp_err_t enqueue_publication(mesh_message_kind_t kind, const char *payload, size_t length,
+                                     const uint32_t *ble_epoch) {
     bool measurement=kind==MESH_MESSAGE_MEASUREMENT;
     if (!measurement) mesh_diag_request((unsigned)kind);
     if (!initialized) { if(measurement) ab_runtime_drop(); return ESP_ERR_INVALID_STATE; }
@@ -333,6 +366,11 @@ esp_err_t mesh_transport_publish(mesh_message_kind_t kind, const char *payload, 
     status_identity_t identity;
     bool status = kind == MESH_MESSAGE_NODE_STATUS && parse_status_identity(&record.message, &identity);
     portENTER_CRITICAL(&state_lock);
+    if (ble_epoch && (*ble_epoch != state.session.epoch || !state.session.started ||
+        !state.session.parent_connected || state.session.is_root || state.session.rootless)) {
+        portEXIT_CRITICAL(&state_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
     record.epoch = state.session.epoch;
     record.local_generation = state.local_generation;
     if (!measurement) {
@@ -374,6 +412,14 @@ esp_err_t mesh_transport_publish(mesh_message_kind_t kind, const char *payload, 
     return ESP_OK;
 }
 
+esp_err_t mesh_transport_publish(mesh_message_kind_t kind, const char *payload, size_t length) {
+    return enqueue_publication(kind, payload, length, NULL);
+}
+
+esp_err_t mesh_transport_publish_ble_batch(const char *payload, size_t length, uint32_t epoch) {
+    return enqueue_publication(MESH_MESSAGE_BLE_RAW, payload, length, &epoch);
+}
+
 static bool root_ready(const transport_state_t *s) {
     return mesh_session_root_ready(&s->session);
 }
@@ -408,6 +454,15 @@ static bool weak_parent_losses(const transport_state_t *s, uint64_t now) {
            now - s->parent_loss_ms[0] <= NATIVE_RECOVERY_LOSS_WINDOW_MS;
 }
 
+/* Caller holds state_lock. Keep epoch invalidation independent of this clock. */
+static void child_outage_begin_locked(void) {
+    if (state.session.started && !state.session.is_root && !state.child_outage) {
+        state.child_outage = true;
+        ++state.child_outage_id;
+        state.child_outage_since_ms = now_ms();
+    }
+}
+
 static bool root_address_valid(const uint8_t mac[6]) {
     const uint8_t zero[6] = {0};
     return !(mac[0] & 1U) && memcmp(mac, zero, 6);
@@ -430,6 +485,7 @@ static void observe_role(bool root) {
     changed = mesh_session_set_role(&state.session, root);
     if (changed) {
         mq_reset(&quality,now_ms());
+        state.child_outage = false;
         state.lease_observation_ready = false;
         memset(state.root_mac, 0, sizeof(state.root_mac));
         state.inhibit_until = now_ms() + 120000;
@@ -474,6 +530,7 @@ static void mesh_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     case MESH_EVENT_STOPPED:
         portENTER_CRITICAL(&state_lock);
         mesh_session_stopped(&state.session);
+        state.child_outage = false;
         state.lease_observation_ready = false;
         state.voting = false;
         state.parent_losses = 0;
@@ -519,6 +576,7 @@ static void mesh_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         const mesh_event_disconnected_t *event = data;
         portENTER_CRITICAL(&state_lock);
         ++state.status.parent_disconnect_count;
+        child_outage_begin_locked();
         /* Count only actual associated-link losses with usable weak RSSI.
          * Duplicate/other-BSSID events and unknown RSSI add no evidence.
          * Rootless does not change the identity of an associated parent. */
@@ -573,6 +631,7 @@ static void mesh_event(void *arg, esp_event_base_t base, int32_t id, void *data)
             memset(state.root_mac, 0, sizeof(state.root_mac));
         }
         mesh_session_set_rootless(&state.session, rootless);
+        if (rootless) child_outage_begin_locked();
         portEXIT_CRITICAL(&state_lock);
         break;
     }
@@ -672,8 +731,16 @@ static void ip_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
 static bool recovery_valid(const recovery_request_t *request) {
     bool root = esp_mesh_is_root();
     transport_state_t s = snapshot();
-    if (s.session.epoch != request->epoch || !s.session.started || s.voting ||
+    if (!s.session.started || s.voting ||
         now_ms() < s.inhibit_until || root != s.session.is_root) return false;
+    /* This request belongs to an unresolved outage, not to one association.
+     * Revalidate against its own generation so another failed association cannot
+     * cancel every API attempt. Data and all other recovery retain epoch guards. */
+    if (request->action == REC_CHILD_RESELECT && request->child_outage)
+        return !s.session.is_root && s.child_outage && s.child_outage_id == request->child_outage_id &&
+               (!request->call_stall || (s.call_active && s.call_id == request->call_id &&
+                now_ms() >= s.call_started_ms + NATIVE_RECOVERY_CALL_STALL_MS));
+    if (s.session.epoch != request->epoch) return false;
     switch (request->action) {
     case REC_ROOT_VOTE:
         return s.session.is_root && s.session.parent_connected && !s.session.rootless &&
@@ -756,8 +823,11 @@ static bool consume_parent_losses(const recovery_request_t *request) {
     portENTER_CRITICAL(&state_lock);
     bool current = state.session.epoch == request->epoch;
     if (current) state.parent_losses = 0;
+    /* An outage request may survive the epoch, but must leave newer RF evidence. */
+    bool outage = request->child_outage && state.child_outage &&
+                  state.child_outage_id == request->child_outage_id;
     portEXIT_CRITICAL(&state_lock);
-    return current;
+    return current || outage;
 }
 
 static esp_err_t start_missing_dhcp_tcpip(void *arg) {
@@ -789,6 +859,8 @@ static esp_err_t start_missing_dhcp_tcpip(void *arg) {
 static void recover_mesh(const recovery_request_t *request, native_recovery_t *controller) {
     esp_err_t result = ESP_ERR_INVALID_STATE;
     if (!request) return;
+    recovery_request_t attempt = *request;
+    request = &attempt;
     /* Retain BLE-AB1 TX_STALL escape from a stuck SDK call. Other legacy
      * requests still wait for an idle sender; never overlap a REPAIR gate. */
     bool gated=false;
@@ -799,9 +871,9 @@ static void recover_mesh(const recovery_request_t *request, native_recovery_t *c
             result = esp_mesh_waive_root(NULL, MESH_VOTE_REASON_ROOT_INITIATED);
             break;
         case REC_CHILD_RESELECT:
-            if (request->tx_stall || request->delivery_stall) {
-                ESP_LOGW(TAG, "Child uplink stalled: local=%d receipt=%d; reselecting parent",
-                         request->tx_stall, request->delivery_stall);
+            if (request->tx_stall || request->delivery_stall || request->child_outage) {
+                ESP_LOGW(TAG, "Child uplink stalled: local=%d receipt=%d outage=%d; reselecting parent",
+                         request->tx_stall, request->delivery_stall, request->child_outage);
             }
             /* UART logging may block and run event callbacks. Nothing that can
              * wait is permitted between this last check and the SDK call. */
@@ -813,6 +885,16 @@ static void recover_mesh(const recovery_request_t *request, native_recovery_t *c
             if(!gated) { mesh_probe_recovery(PROBE_DEFERRED,ESP_ERR_INVALID_STATE,0); break; }
             if (!recovery_valid(request)) break;
             if (!consume_parent_losses(request)) break;
+            portENTER_CRITICAL(&state_lock);
+            child_outage_begin_locked();
+            if (request->child_outage) {
+                /* Link diagnostics must start at this actual attempt, not at
+                 * a connection superseded while logging/revalidating. */
+                attempt.epoch = state.session.epoch;
+                attempt.parent_connection = state.parent_connection;
+                memcpy(attempt.parent_bssid, state.status.parent_mac, 6);
+            }
+            portEXIT_CRITICAL(&state_lock);
             if (request->call_stall)
                 native_recovery_call_attempt(controller, request->call_id, now_ms());
             result = esp_mesh_set_self_organized(true, true);
@@ -861,12 +943,27 @@ static void repair_start(const recovery_request_t *request) {
     portEXIT_CRITICAL(&state_lock);
 }
 static bool repair_tick(const mesh_quality_view_t *q) {
-    if(repair.phase==REPAIR_IDLE) return false;
+    if (repair.phase == REPAIR_IDLE) {
+        if (restore_due && now_ms() >= restore_due && snapshot().session.started) {
+            if (esp_mesh_get_self_organized()) restore_due = 0;
+            else {
+                portENTER_CRITICAL(&state_lock);
+                bool idle = !sdk_busy && !recovery_gate && !state.voting;
+                if (idle) recovery_gate = true;
+                portEXIT_CRITICAL(&state_lock);
+                if (idle) {
+                    esp_err_t err = esp_mesh_set_self_organized(true, false);
+                    restore_due = err == ESP_OK && esp_mesh_get_self_organized() ? 0 : now_ms()+300000;
+                    repair_release();
+                }
+            }
+        }
+        return false;
+    }
     uint64_t now=now_ms(); transport_state_t s=snapshot();
     bool root=esp_mesh_is_root();
     bool invalid=!s.session.started || root || s.session.is_root || s.voting ||
         s.local_generation!=repair.request.local_generation || s.status.root_change_count!=repair.root_changes;
-    if(repair.phase==REPAIR_LATCHED) return true; /* bounded restore failed: manual review, BLE/sensors continue */
     if(repair.phase==REPAIR_QUIET) {
         if(invalid || !recovery_valid(&repair.request)) { repair_end(PROBE_CANCELLED,ESP_ERR_INVALID_STATE); return true; }
         portENTER_CRITICAL(&state_lock); bool busy=sdk_busy; portEXIT_CRITICAL(&state_lock);
@@ -915,9 +1012,9 @@ static bool repair_tick(const mesh_quality_view_t *q) {
         ++repair.restores;
         if(result!=ESP_OK || !esp_mesh_get_self_organized()) {
             if(repair.restores<3) { repair.retry_after=now+1000; return true; }
-            mesh_probe_recovery(PROBE_RESTORE_FAILED,result!=ESP_OK?result:ESP_FAIL,repair.subtree_nodes);
-            recovery_finished(&repair.request,result!=ESP_OK?result:ESP_FAIL);
-            repair_release(); repair.phase=REPAIR_LATCHED; return true;
+            restore_due = now + 300000;
+            repair_end(PROBE_RESTORE_FAILED, result != ESP_OK ? result : ESP_FAIL);
+            return true;
         }
         repair.self_disabled=false;
         s=snapshot(); root=esp_mesh_is_root();
@@ -1004,13 +1101,13 @@ static void mesh_receiver(void *arg) {
             mesh_diag_root(&record.message, DIAG_ROOT_RX);
         if (record.message.kind == MESH_MESSAGE_STATUS_RECEIPT) {
             if (!receive_status_receipt(&record.message, from.addr)) count_drop(true);
-        } else if (record.message.kind == MESH_MESSAGE_CONFIG) {
+        } else if (record.message.kind == MESH_MESSAGE_CONFIG || record.message.kind == MESH_MESSAGE_BLE_LIST) {
             if (view.session.is_root || !view.session.parent_connected || view.session.rootless ||
                 strcmp(record.message.node_id, own_id) || memcmp(from.addr, view.root_mac, 6)) {
                 count_drop(true);
                 continue;
             }
-            command.scan = scan_config(&record.message);
+            command.scan = record.message.kind == MESH_MESSAGE_CONFIG && scan_config(&record.message);
             command.message = record.message;
             command.queued_ms = record.queued_ms;
             command.epoch = view.session.epoch;
@@ -1033,7 +1130,7 @@ static esp_err_t send_message(const mesh_wire_message_t *message, const uint8_t 
      * ordinary traffic may probe/release active suppression. No SDK accounting. */
     if(measurement && tx_pacing.active) { ab_runtime_drop(); return ESP_ERR_INVALID_STATE; }
     bool receipt = message->kind == MESH_MESSAGE_STATUS_RECEIPT;
-    bool downlink = receipt || message->kind == MESH_MESSAGE_CONFIG;
+    bool downlink = receipt || message->kind == MESH_MESSAGE_CONFIG || message->kind == MESH_MESSAGE_BLE_LIST;
     uint64_t command_nonce=0;
     if (message->kind==MESH_MESSAGE_CONFIG && scan_config(message) &&
         !checked_root_scan_config(message,&command_nonce)) return ESP_ERR_INVALID_STATE;
@@ -1258,6 +1355,8 @@ static cJSON *parse_json(const mesh_wire_message_t *message) {
 }
 
 static bool valid_config(const mesh_wire_message_t *message) {
+    /* List contents and boot binding are validated atomically by the target. */
+    if (message->kind == MESH_MESSAGE_BLE_LIST) return true;
     cJSON *json = parse_json(message);
     if (!json) return false;
     const cJSON *version = cJSON_GetObjectItemCaseSensitive(json, "protocol_version");
@@ -1287,6 +1386,8 @@ static void application_control(void *arg) {
         if (command.scan) {
             scan_observe_topology();
             ab_runtime_command(command.message.payload,command.message.length,command.peer);
+        } else if (command.message.kind == MESH_MESSAGE_BLE_LIST) {
+            node_messages_handle_ble_list(command.message.payload, command.message.length);
         } else node_messages_handle_config(command.message.payload, command.message.length);
     }
 }
@@ -1356,7 +1457,7 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *event
         int result = mesh_wire_config_fragment(&context->assembler,
             event->topic, event->topic_len, event->data, event->data_len,
             event->total_data_len, event->current_data_offset);
-        if (context->assembler.scan && event->retain) { context->assembler.valid=false; break; }
+        if ((context->assembler.scan || context->assembler.message.kind == MESH_MESSAGE_BLE_LIST) && event->retain) { context->assembler.valid=false; break; }
         if (result < 0) count_drop(true);
         else if (result == 1) {
             control_t command = {
@@ -1518,6 +1619,8 @@ static bool receive_status_receipt(const mesh_wire_message_t *message, const uin
         d->ack_seq = identity.seq;
         d->proven_ms = proven_ms;
         ++d->progress;
+        if (state.child_outage && proven_ms >= state.child_outage_since_ms)
+            state.child_outage = false;
         mq_receipt(&quality,proven_ms,now);
     }
     portEXIT_CRITICAL(&state_lock);
@@ -1786,6 +1889,7 @@ static void recovery_tick(native_recovery_t *controller, mqtt_context_t *context
         .demand_since_ms = view.qos1_demand_ms,
         .disconnected_since_ms = view.mqtt_disconnected_ms,
         .weak_parent_losses = weak_parent_losses(&view, now_ms()),
+        .child_outage = view.child_outage, .child_outage_since_ms = view.child_outage_since_ms,
         .tx_demand = child_tx_demand(&view, now_ms()), .tx_progress = view.tx_progress,
         .delivery_demand = child_delivery_demand(&view, now_ms()),
         .delivery_generation = view.delivery_generation, .delivery_proven_ms = view.delivery.proven_ms,
@@ -1827,6 +1931,8 @@ static void recovery_tick(native_recovery_t *controller, mqtt_context_t *context
                                   .delivery_stall = (controller->child_causes & REC_CHILD_DELIVERY_STALL) != 0,
                                   .quality_bad = (controller->child_causes & REC_CHILD_QUALITY) != 0,
                                   .call_stall = (controller->child_causes & REC_CHILD_CALL_STALL) != 0,
+                                  .child_outage = (controller->child_causes & REC_CHILD_OUTAGE) != 0,
+                                  .child_outage_id = view.child_outage_id,
                                   .call_id = input.call_id,
                                   .delivery_progress = view.delivery.progress,
                                   .tx_progress = view.tx_progress, .local_generation = view.local_generation};
@@ -1917,7 +2023,8 @@ static void mqtt_bridge(void *arg) {
         if (context.client && view.session.mqtt_connected && view.subscribe_pending && mqtt_event_current(&context)) {
             int result = esp_mqtt_client_subscribe(context.client, "omk/node/+/registration/config", 1);
             int scan_result=esp_mqtt_client_subscribe(context.client,"omk/node/+/ble_scan/config",1);
-            if (result >= 0 && scan_result >= 0) {
+            int list_result = esp_mqtt_client_subscribe(context.client,"omk/node/+/ble_list/config",1);
+            if (result >= 0 && scan_result >= 0 && list_result >= 0) {
                 portENTER_CRITICAL(&state_lock);
                 if (state.session.epoch == context.epoch) state.subscribe_pending = false;
                 portEXIT_CRITICAL(&state_lock);
@@ -1995,6 +2102,14 @@ esp_err_t mesh_transport_start(void) {
     error = esp_wifi_start();
     if (error != ESP_OK) return error;
     error = esp_mesh_init();
+    if (error != ESP_OK) return error;
+    /* Enable the SDK's weak-parent monitor; preserve its other selection policy. */
+    mesh_switch_parent_t parent_switch;
+    error = esp_mesh_get_switch_parent_paras(&parent_switch);
+    if (error != ESP_OK) return error;
+    parent_switch.cnx_rssi = -80;
+    parent_switch.duration_ms = 60000;
+    error = esp_mesh_set_switch_parent_paras(&parent_switch);
     if (error != ESP_OK) return error;
     /* IDF 6.0.1 defaults to allowing multiple Roots. Restore OMK's former
      * SDK policy, without fixing a Root or implementing election logic.

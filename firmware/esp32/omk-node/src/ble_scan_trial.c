@@ -23,6 +23,12 @@ void ab_scan_topology(ab_scan_t *s, const ab_topology_t *t, uint64_t now) {
         s->topology.root!=t->root || s->topology.rootless!=t->rootless ||
         s->topology.voting!=t->voting || s->topology.link_epoch!=t->link_epoch ||
         memcmp(s->topology.root_mac,t->root_mac,6)) ++s->change;
+    bool up = t->started && t->parent && !t->rootless && !t->voting;
+    if (!s->link_observed || up != s->link_up || (up && t->link_epoch != s->topology.link_epoch)) {
+        s->link_since = now;
+        s->link_up = up;
+        s->link_observed = true;
+    }
     s->topology=*t;
     if (s->plan_state!=AB_PLAN_ACTIVE && s->plan_state!=AB_PLAN_SUSPENDED) return;
     if (!t->started || t->root || t->root_changes!=s->bound_changes ||
@@ -68,7 +74,7 @@ enum ab_result ab_scan_accept(ab_scan_t *s,const ab_plan_t *p,uint64_t now) {
     return (enum ab_result)s->result;
 }
 uint8_t ab_scan_effective(const ab_scan_t *s) {
-    return !s->topology.root && s->known && s->running && !s->operation && !s->timed_out ? s->configured:AB_UNKNOWN;
+    return !s->topology.root && !s->paused && s->known && s->running && !s->operation && !s->timed_out ? s->configured:AB_UNKNOWN;
 }
 void ab_scan_ready(ab_scan_t *s) { s->ready=true; }
 static void target(ab_scan_t *s,uint64_t now) {
@@ -85,18 +91,30 @@ static void target(ab_scan_t *s,uint64_t now) {
     }
 }
 enum ab_op ab_scan_tick(ab_scan_t *s,uint64_t now) {
+    if (s->link_observed && now >= s->link_since) {
+        if (!s->link_up && now - s->link_since >= 30000) s->paused = true;
+        if (s->link_up && now - s->link_since >= 10000) s->paused = false;
+    }
+    bool off = s->topology.root || s->paused;
+    if (!off) s->off_stop_failures = 0;
     target(s,now);
     if(s->operation) {
         if(!s->timed_out && now>=s->op_since && now-s->op_since>=AB_GAP_MS) {
             s->timed_out=true; s->known=false; invalidate(s,AB_GAP_TIMEOUT); ++s->change;
         }
+        /* Allow a late completion first. If it never comes, reconcile via
+         * STOP after an ambiguous START and START after an ambiguous STOP. */
+        if (s->timed_out && now - s->op_since >= 15000) {
+            ab_scan_complete(s,(enum ab_op)s->operation,false,now);
+        }
         return AB_OP_NONE;
     }
-    if(!s->ready || s->failed) return AB_OP_NONE;
+    if(!s->ready || now < s->gap_retry_after) return AB_OP_NONE;
     uint8_t wanted=s->restoring?0:s->desired;
     enum ab_op op=AB_OP_NONE;
-    if(s->running && (s->topology.root || s->configured!=wanted)) op=AB_OP_STOP;
-    else if(!s->topology.root && !s->running) op=s->configured==wanted?AB_OP_START:AB_OP_PARAM;
+    if ((off && s->off_stop_failures < 2 && (s->running || !s->known)) ||
+        (!off && s->running && (!s->known || s->configured!=wanted))) op=AB_OP_STOP;
+    else if(!off && !s->running) op=s->configured==wanted?AB_OP_START:AB_OP_PARAM;
     if(op) { s->operation=(uint8_t)op; s->op_preset=wanted; s->op_since=now; ++s->change; }
     return op;
 }
@@ -105,8 +123,8 @@ void ab_scan_complete(ab_scan_t *s,enum ab_op op,bool ok,uint64_t now) {
     s->operation=AB_OP_NONE; ++s->change;
     bool late=s->timed_out; s->timed_out=false;
     if(ok) {
-        s->known=true;
-        if(op==AB_OP_STOP) s->running=false;
+        s->failed=false; s->known=true;
+        if(op==AB_OP_STOP) { s->running=false; s->off_stop_failures=0; }
         if(op==AB_OP_PARAM) s->configured=s->op_preset;
         if(op==AB_OP_START) { s->running=true; s->applied_ms=now; if(!late && !s->restoring) s->result=AB_APPLIED; }
         if(late) { invalidate(s,AB_GAP_TIMEOUT); s->restoring=true; }
@@ -114,7 +132,18 @@ void ab_scan_complete(ab_scan_t *s,enum ab_op op,bool ok,uint64_t now) {
         return;
     }
     invalidate(s,AB_GAP_FAILURE);
-    /* Failed STOP cannot establish a stopped controller. No retry loop. */
-    if(op==AB_OP_STOP || s->restoring) { s->failed=true; return; }
-    s->restoring=true; s->configured=AB_UNKNOWN; s->running=false; s->known=true;
+    /* PARAM cannot enable scanning. A failed START can mean already
+     * active, so reconcile it with STOP. An unconfirmed STOP keeps
+     * reception inhibited until a definitive GAP completion. */
+    /* Allow one blind retry while inhibited. Further attempts require
+     * a fresh scan result showing the scanner is still active. */
+    if (op == AB_OP_STOP && (s->topology.root || s->paused) && s->off_stop_failures < 2)
+        ++s->off_stop_failures;
+    bool idle = op == AB_OP_PARAM && s->known && !s->running;
+    s->failed = true;
+    s->known = idle;
+    s->restoring = true;
+    s->running = !idle && op != AB_OP_STOP;
+    if (op == AB_OP_PARAM) s->configured = AB_UNKNOWN;
+    s->gap_retry_after = now + 5000;
 }

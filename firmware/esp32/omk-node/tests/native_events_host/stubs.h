@@ -66,6 +66,8 @@ typedef struct { int unused; } wifi_config_t;
 #define WIFI_AUTH_WPA2_PSK 3
 esp_err_t esp_wifi_set_ps(int value);
 esp_err_t esp_wifi_start(void);
+typedef struct { uint8_t bssid[6]; int8_t rssi; } wifi_ap_record_t;
+esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *ap);
 typedef struct { uint8_t addr[6]; } mesh_addr_t;
 typedef struct { uint8_t *data; uint16_t size; int proto, tos; } mesh_data_t;
 typedef struct {
@@ -108,6 +110,9 @@ bool esp_mesh_is_root(void);
 int esp_mesh_get_layer(void);
 esp_err_t esp_mesh_get_parent_bssid(mesh_addr_t *parent);
 esp_err_t esp_mesh_init(void);
+typedef struct { int duration_ms, cnx_rssi, select_rssi, switch_rssi, backoff_rssi; } mesh_switch_parent_t;
+esp_err_t esp_mesh_get_switch_parent_paras(mesh_switch_parent_t *params);
+esp_err_t esp_mesh_set_switch_parent_paras(mesh_switch_parent_t *params);
 esp_err_t esp_mesh_allow_root_conflicts(bool allowed);
 bool esp_mesh_is_root_conflicts_allowed(void);
 esp_err_t esp_mesh_set_max_layer(int layer);
