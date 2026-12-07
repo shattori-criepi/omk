@@ -46,9 +46,9 @@
 - [Bルートでスマートメーターを追加する](docs/user/broute-setup.md)
 - [OMK Nodeで計測範囲を拡張する](docs/user/node-and-sensors.md)
 - [中継専用OMK Nodeをセットアップする](docs/user/relay-node-setup.md)
-- [Gatewayソフトウェアを更新・保守する](docs/user/gateway-maintenance.md)
-- [OMK Nodeを更新・再設定する](docs/user/node-maintenance.md)
 - [標準構成以外・高度な構成](docs/user/advanced-configuration.md)
+
+Gatewayだけを更新しても、設置済みの旧版Nodeは引き続き使えます。改良されたMesh通信やBLE中継を利用する場合は、先にGatewayを更新し、中継専用機を含むすべてのNodeを同じファームウェア版に揃えてください。[Gatewayの更新手順](docs/user/gateway-maintenance.md)・[Nodeの更新・再設定手順](docs/user/node-maintenance.md#ファームウェアを更新する)
 
 ## 参考情報
 
