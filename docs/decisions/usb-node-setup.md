@@ -2,7 +2,7 @@
 
 正式対象はAtomS3 Liteのみ。Gatewayは追跡対象のprebuilt packageを検証し、system-manager venvの`esptool==4.11.0`で書き込む。開発環境のespressif32 7.0.1 / tool-esptoolpy 2.41100.0の`esptool.__version__`も4.11.0であることを確認済み。
 
-現在の配布版は、11月22日に実機へ投入したアプリBINとそのビルドのパーティション表を採用しています。bootloaderは既存配布品です。manifestの `source_commit` はmainへのソース統合コミットを示します。[各セグメントの由来](../../firmware/esp32/omk-node/prebuilt/atom-s3-lite/provenance.json)
+現在の配布版 `V2D-P1-stable-p2` のアプリ、bootloader、パーティション表は、manifestの `source_commit` が示すコミットから同じクリーンビルドで生成しました。実機での検証は未実施です。[各セグメントの由来](../../firmware/esp32/omk-node/prebuilt/atom-s3-lite/provenance.json)
 
 ## 開発者が新たにビルドしてpackageを更新する場合
 

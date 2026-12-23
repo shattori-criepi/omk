@@ -2,13 +2,13 @@
   "schema_version": 1,
   "target": "atom-s3-lite",
   "chip": "esp32s3",
-  "source_commit": "cba452e6ac60fd5186c6392f66f55b137cf6d31c",
+  "source_commit": "f6c9d9a497d8023c499350ef408d6e56e503fd3f",
   "segments": [
     {
       "filename": "bootloader.bin",
       "offset": "0x00000000",
       "size": 21088,
-      "sha256": "8fc701ed4b0d2e3ef6373c98d950440aa0eee4d8017ae634935b3e68e9389ce5"
+      "sha256": "d952f0eed8592272aa41097636fc3d236e90892d47a6acad63af447b8f09adc2"
     },
     {
       "filename": "partitions.bin",
@@ -19,8 +19,8 @@
     {
       "filename": "firmware.bin",
       "offset": "0x00010000",
-      "size": 1591376,
-      "sha256": "4117f19dd4188113ccb4a2d2684e8b7bea54909929d9442ceb87b0010487a7b6"
+      "size": 1592112,
+      "sha256": "0ee79aa7c4423a2dd763a215b99caa3a1051e230dd67e33649fda05d8651a5db"
     }
   ]
 }

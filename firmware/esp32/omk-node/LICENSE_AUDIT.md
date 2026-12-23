@@ -1,5 +1,13 @@
 # AtomS3 Lite配布ファームウェアのライセンス監査
 
+## 2026-12-24 Rootの上位通信途絶対策
+
+`V2D-P1-stable-p2` は、作業ツリーに変更がない状態で `f6c9d9a497d8023c499350ef408d6e56e503fd3f` から `scripts/build-omk-node-package.sh` で生成しました。ローカルの配布物検証処理を通し、3つのBINがビルド成果と全バイト一致すること、アプリの版名とELFのSHA-256がアプリ記述子と一致することを確認しました。前版からのbootloaderの差はビルド日時と末尾の検査値に限られ、パーティション表は同一です。実機検証は未実施です。
+
+同じビルドから `esp-idf-sbom 1.4.0` でアプリとbootloaderのSPDXを生成し、両リンクマップでアドレスと長さがともに非ゼロの入力セクションを照合しました。アプリの第三者71アーカイブ・751メンバーは前版、bootloaderの10アーカイブ・33メンバーは `b7cf402d` の監査記録と一致しました。各アーカイブのSHA-256とメンバーは[配布記録](prebuilt/atom-s3-lite/provenance.json)に記載しています。
+
+コンパイルコマンド605件からソースとヘッダー1,989ファイルを確認し、PlatformIO環境でツールが自動検出できなかったPicolibc、libgcc、libstdc++はリンクマップと許諾原文で補いました。依存の版と実効sdkconfigは前版と同じです。抽出ライセンス6件、Espressifのバイナリライブラリ4件、GCCの許諾とランタイム例外を[第三者通知](prebuilt/atom-s3-lite/THIRD_PARTY_NOTICES.md)と照合し、通知を維持して[配布用SBOM](prebuilt/atom-s3-lite/sbom.spdx.json)を更新しました。
+
 ## 2026-11-24 Native Mesh安定運用版
 
 アプリは4台に投入した `V2D-P1-stable-p1`、パーティション表はそのビルドの生成物です。公開bootloaderは従来と同じSHA-256で、11月4日の監査結果が適用されます。アプリのリンク構成は保存されたELFに対応するリンクマップから、実アドレスと非ゼロ長を持つ入力セクションを抽出して照合しました。アプリの72アーカイブ（OMK自身を含む）のmember名と元マップのSHA-256は[配布記録](prebuilt/atom-s3-lite/provenance.json)に記載しています。

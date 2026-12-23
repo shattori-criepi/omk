@@ -2,7 +2,7 @@
 
 AtomS3 Liteは市販のハードウェアです。OMK用ファームウェアと設定を書き込むと、センサのデータをGatewayへ送る「OMK Node」になります。このページでは、前のページで組み立てたSEN66 NodeをGatewayへUSB接続し、Dashboardから設定・登録して計測を始めます。
 
-この手順でDashboardが書き込むのはNative Mesh安定運用版（`V2D-P1-stable-p1`）です。同じMeshに参加させる既設NodeもNative Mesh版に揃えてください。[開発版と公開prebuiltの対応](../../firmware/esp32/omk-node/README.md)
+この手順でDashboardが書き込むのはGatewayに同梱されたNative Mesh配布版（`V2D-P1-stable-p2`）です。同じMeshに参加させる既設NodeもNative Mesh版に揃えてください。[開発版と公開prebuiltの対応](../../firmware/esp32/omk-node/README.md)
 
 新品・未セットアップのAtomS3 Liteを使い、以下の順に進めます。
 

@@ -1,55 +1,41 @@
 {
   "schema_version": 1,
-  "source_commit": "cba452e6ac60fd5186c6392f66f55b137cf6d31c",
-  "source_commit_semantics": "Commit recording the application source used in the local PlatformIO build. The build preceded the commit.",
+  "source_commit": "f6c9d9a497d8023c499350ef408d6e56e503fd3f",
+  "source_commit_semantics": "Clean Git HEAD verified before and after the PlatformIO build by scripts/build-omk-node-package.sh. All three segments come from that build.",
   "app": {
-    "version": "V2D-P1-stable-p1",
+    "version": "V2D-P1-stable-p2",
     "chip": "esp32s3",
     "idf": "6.0.1",
     "segments": 6,
-    "bytes": 1591376,
-    "sha256": "4117f19dd4188113ccb4a2d2684e8b7bea54909929d9442ceb87b0010487a7b6",
-    "elf_sha256": "388263bf9d6f0be4e4d5a42ab0ab76b6c93da0f5a339848469dc3b926501b2aa",
-    "origin": "Existing atom-s3-lite PlatformIO release build, copied byte for byte for field validation.",
+    "bytes": 1592112,
+    "sha256": "0ee79aa7c4423a2dd763a215b99caa3a1051e230dd67e33649fda05d8651a5db",
+    "elf_sha256": "52b076e6391a18c81943450931ed9e6cf745b82c0f042daf2f4979668c02da44",
+    "origin": "Clean PlatformIO atom-s3-lite release build for Root uplink recovery.",
     "effective_sdkconfig_header_sha256": "96249102acb948546058ba7b9e733e47c8144c337e674034f367c08bd96d8eb8",
-    "app_linker_map_sha256": "9cdd7ed2cc4c81e8e4ec0d0060b473821396f9ee8795458717771add63ad78c2",
+    "app_linker_map_sha256": "f5f85a50f504774d4de76abf3e7304e2d68f5378dc159d8afb5776db2ffe9336",
     "compiler": "Xtensa GCC 15.2.0",
     "dependencies_lock_sha256": "f4786e8e4e4ec7496e4c33f5834ac56444359b8d424131422e6d89d710c40430"
   },
   "source_verification": {
-    "build_lock": "The local dependencies.lock differed from the source commit only in manifest_hash. Dependency versions and component hashes were identical.",
-    "linker_map": "Third-party archive members match the preceding inventory. The inventory normalizes PlatformIO's .o suffix to .obj for esp-idf component archives. The archive paths reflect the managed-component names in the current link map. OMK sources are linked as project objects."
+    "build_lock": "Tracked dependencies.lock matches the clean build byte for byte.",
+    "linker_map": "Nonzero addresses and sizes in both linker maps identify retained members. ESP-IDF component object suffixes are normalized from .o to .obj. OMK sources are linked as project objects.",
+    "package": "The local package validator accepted all three segments. Each matches the clean build byte for byte. The app descriptor matches the project version and ELF SHA-256."
   },
   "field_validation": {
-    "status": "completed",
-    "distribution_commit": "af705cbc156fef419033545e6b979a32aed3dcdf",
-    "started_at": "2026-12-01T19:15:00+09:00",
-    "ended_at": "2026-12-07T14:24:00+09:00",
-    "duration_hours_approx": 139,
-    "node_count": 4,
-    "nodes_with_unintended_restarts": 0,
-    "sen66_one_minute_reception_percent": {
-      "SEN66-001": 100,
-      "SEN66-002": 100
-    },
-    "non_root_node_count": 3,
-    "non_root_nodes_with_successful_autonomous_recovery": 3,
-    "ble_relay": {
-      "non_root_nodes_with_relay": 3,
-      "messages_received": 585,
-      "counted_through": "2026-12-07T14:26:00+09:00"
-    },
-    "notes": "motion-001 had one reception gap of approximately 15 hours. Its relationship to these changes remains undetermined."
+    "status": "pending"
   },
   "bootloader": {
-    "origin": "Retained published ESP32-S3 bootloader; prior segment provenance and license inventory at b7cf402d.",
-    "original_manifest_source_commit": "0a386a9d11a88231c6c07631b5a01e8f50958da4",
+    "origin": "Rebuilt with the app. Only the build timestamp and trailing integrity fields differ from the previous distribution.",
+    "chip": "esp32s3",
+    "segments": 3,
     "bytes": 21088,
-    "sha256": "8fc701ed4b0d2e3ef6373c98d950440aa0eee4d8017ae634935b3e68e9389ce5",
+    "sha256": "d952f0eed8592272aa41097636fc3d236e90892d47a6acad63af447b8f09adc2",
+    "elf_sha256": "03d2ca8902f548d7d94d53fe880b2d7ac9fdb289615099c423e0f8c8d4532715",
+    "bootloader_linker_map_sha256": "f543003b2cd9c50a90219243063509c97e52f825ba40f1d99d1e43a555368a65",
     "compatibility": "ESP-IDF 6.0.1, ESP32-S3, DIO 80 MHz, 8 MB; reads the partition table at 0x8000 and the unencrypted factory app at 0x10000. The additional omk_diag data partition is outside the factory app."
   },
   "partition_table": {
-    "origin": "The existing published partition table matches the current build byte for byte.",
+    "origin": "Generated from partitions.csv in the same clean build. Identical to the preceding distribution.",
     "bytes": 3072,
     "sha256": "c84baba69bc7918a7c502e171045cdcb4e8faa3db25a38c005e72dbace5dbea8",
     "entries": [
@@ -91,6 +77,7 @@
     {
       "archive": "esp-idf/app_update/libapp_update.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "cff0c62d4218847236e51e5c80591aab2f6eeae7fe4ce9c8acd41b4b50b5281d",
       "members": [
         "esp_ota_ops.c.obj"
       ]
@@ -98,6 +85,7 @@
     {
       "archive": "esp-idf/bootloader_support/libbootloader_support.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "e05338de01707008b58cef5c66857255143bd03d2ced00c2637feda7e6a2351b",
       "members": [
         "bootloader_flash.c.obj",
         "bootloader_flash_config_esp32s3.c.obj",
@@ -107,6 +95,7 @@
     {
       "archive": "esp-idf/bt/libbt.a",
       "package": "SPDXRef-bluedroid",
+      "sha256": "6695324517dc7f4e51d04726b3c4726246168e51b4a6dab7efbe51df7b7b7b37",
       "members": [
         "aes_encrypt.c.obj",
         "alarm.c.obj",
@@ -221,6 +210,7 @@
     {
       "archive": "esp-idf/espressif__cjson/libespressif__cjson.a",
       "package": "SPDXRef-cjson",
+      "sha256": "82dc3da479085edd46cc8019b8f56b3c2c7d84eb77c8fe4d27144c1d3e02781e",
       "members": [
         "cJSON.c.obj"
       ]
@@ -228,6 +218,7 @@
     {
       "archive": "esp-idf/cxx/libcxx.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "6ddebd430586f9122ce331508de3258cba0e2769ec2ab963a4673945b6ab8e3d",
       "members": [
         "cxx_exception_stubs.cpp.obj",
         "cxx_guards.cpp.obj",
@@ -237,6 +228,7 @@
     {
       "archive": "esp-idf/efuse/libefuse.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "be631ccf7c4aafbf6282d8486caf773dc00b6c8880141ab2001396d39cfa3e27",
       "members": [
         "esp_efuse_api.c.obj",
         "esp_efuse_api_key.c.obj",
@@ -249,6 +241,7 @@
     {
       "archive": "esp-idf/esp-tls/libesp-tls.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "137ade2a84ebc9f64462bf6b6e32ae239544fac4afaa67a7429c5812efdc0b58",
       "members": [
         "esp_tls.c.obj",
         "esp_tls_crypto.c.obj",
@@ -260,6 +253,7 @@
     {
       "archive": "esp-idf/esp_app_format/libesp_app_format.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "3049bd5642d003ba69f38947ff1b89e6b9485f7ad584170089e7d377f1447100",
       "members": [
         "esp_app_desc.c.obj"
       ]
@@ -267,6 +261,7 @@
     {
       "archive": "esp-idf/esp_coex/libesp_coex.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "ae4e9e725fbacd7b52ed328382f091f7f6ec622b0a7fd64ce074a21dd15b5bba",
       "members": [
         "coexist.c.obj",
         "esp_coex_adapter.c.obj",
@@ -276,6 +271,7 @@
     {
       "archive": "esp-idf/esp_common/libesp_common.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "def3b0ae133fba23a4a423a8c7ac16a3925ab7cdbe2265ad8c2783444f8ceb01",
       "members": [
         "esp_err_to_name.c.obj"
       ]
@@ -283,6 +279,7 @@
     {
       "archive": "esp-idf/esp_driver_dma/libesp_driver_dma.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "d2b260a734cc6bf1aebddd6f88892e45eee492d832c40ed986acd605ff89783a",
       "members": [
         "gdma.c.obj"
       ]
@@ -290,6 +287,7 @@
     {
       "archive": "esp-idf/esp_driver_gpio/libesp_driver_gpio.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "9464c9f9632e7f587523a56905db857aa6e2f31e5d5a26b6e4016445f74dff1f",
       "members": [
         "gpio.c.obj",
         "rtc_io.c.obj"
@@ -298,6 +296,7 @@
     {
       "archive": "esp-idf/esp_driver_i2c/libesp_driver_i2c.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "edf4a893f9ae9c76f6375026a8cc1807e7bdda5b656b324c453bf545082e9b77",
       "members": [
         "i2c_common.c.obj",
         "i2c_master.c.obj"
@@ -306,6 +305,7 @@
     {
       "archive": "esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "5c434b640a6853789edffbfd421e2208ad777ac078d2a1ec8249d2e7cd03745f",
       "members": [
         "usb_serial_jtag.c.obj",
         "usb_serial_jtag_connection_monitor.c.obj",
@@ -315,6 +315,7 @@
     {
       "archive": "esp-idf/esp_event/libesp_event.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "fac4ec97dff78198351dfe40f7d8d874a66699d3aa15490b6ad000b772654e69",
       "members": [
         "default_event_loop.c.obj",
         "esp_event.c.obj"
@@ -323,6 +324,7 @@
     {
       "archive": "esp-idf/esp_hal_ana_conv/libesp_hal_ana_conv.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "ab55de731e5d180b30b9b495a3a21405fb91e2ec26eb7d381889dcb2dcca979c",
       "members": [
         "temperature_sensor_hal.c.obj",
         "temperature_sensor_periph.c.obj"
@@ -331,6 +333,7 @@
     {
       "archive": "esp-idf/esp_hal_clock/libesp_hal_clock.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "aedb151061f841f1c4907b9a1e6d42f829358127243a136e3f775d8e0f8f7a01",
       "members": [
         "clk_tree_hal.c.obj"
       ]
@@ -338,6 +341,7 @@
     {
       "archive": "esp-idf/esp_hal_dma/libesp_hal_dma.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "c8ed0f59af796c7b6ce6811ecd10d02b541850f239c9fcd19cbaed3137b97e9a",
       "members": [
         "gdma_hal_ahb_v1.c.obj",
         "gdma_hal_top.c.obj"
@@ -346,6 +350,7 @@
     {
       "archive": "esp-idf/esp_hal_gpio/libesp_hal_gpio.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "1240c93c661d760679199f03312c3dae3fdd03d9788944411d9db6a2d1f96925",
       "members": [
         "rtc_io_periph.c.obj"
       ]
@@ -353,6 +358,7 @@
     {
       "archive": "esp-idf/esp_hal_i2c/libesp_hal_i2c.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "fa60ab6a4e0f85cc6a62fa2944e96030c19efd1a7cf1d1efd2d3dd2534ec99f2",
       "members": [
         "i2c_hal.c.obj",
         "i2c_periph.c.obj"
@@ -361,6 +367,7 @@
     {
       "archive": "esp-idf/esp_hal_mspi/libesp_hal_mspi.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "827a63bec2cd1b9327c0ff2ba0ea8f8e9cf7fa7b6259b12510d0b127e135484d",
       "members": [
         "spi_flash_encrypt_hal_iram.c.obj",
         "spi_flash_hal.c.obj",
@@ -371,6 +378,7 @@
     {
       "archive": "esp-idf/esp_hal_pmu/libesp_hal_pmu.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "98926e30fe16dc5024a113edaff5df982b0d204230851477420f8b8f81220b61",
       "members": [
         "brownout_hal.c.obj"
       ]
@@ -378,6 +386,7 @@
     {
       "archive": "esp-idf/esp_hal_security/libesp_hal_security.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "0ea5687b9ca472591fe8335e06fd83df628889a48cd208641a3f489ddb4c70df",
       "members": [
         "aes_hal.c.obj",
         "ds_hal.c.obj",
@@ -390,6 +399,7 @@
     {
       "archive": "esp-idf/esp_hw_support/libesp_hw_support.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "6aca37150c582014b26dc08efe5a069db17acdb29efc26c66f0df7502fb04be1",
       "members": [
         "adc_share_hw_ctrl.c.obj",
         "brownout.c.obj",
@@ -429,6 +439,7 @@
     {
       "archive": "esp-idf/esp_libc/libesp_libc.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "0dab062943082e8f0c8af50aa92df5ba27202c604ee711f59ea6d88afcec1f0e",
       "members": [
         "abort.c.obj",
         "assert.c.obj",
@@ -451,6 +462,7 @@
     {
       "archive": "esp-idf/esp_mm/libesp_mm.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "843ed2595431a0d060a4b644eaa548740649d649ed47fe4d456e6ba3c2ebe96c",
       "members": [
         "esp_cache_msync.c.obj",
         "esp_cache_utils.c.obj",
@@ -461,6 +473,7 @@
     {
       "archive": "esp-idf/esp_netif/libesp_netif.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "7cf3a3a1c19505d9dee71894d4f7ca6adf17f5bb345f2137300077915b9f3cca",
       "members": [
         "esp_netif_defaults.c.obj",
         "esp_netif_handlers.c.obj",
@@ -473,6 +486,7 @@
     {
       "archive": "esp-idf/esp_partition/libesp_partition.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "73157797f39e937f005c0d7f208f3ec545cbac47f22d27dabc9bf87e46d308ec",
       "members": [
         "partition.c.obj",
         "partition_target.c.obj"
@@ -481,6 +495,7 @@
     {
       "archive": "esp-idf/esp_phy/libesp_phy.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "29a348495c8b2fac7c3808eb9912f0d58792acb26038d8805fc1949f800f0bb8",
       "members": [
         "lib_printf.c.obj",
         "phy_common.c.obj",
@@ -492,6 +507,7 @@
     {
       "archive": "esp-idf/esp_ringbuf/libesp_ringbuf.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "65d458587bc57566e6859e32e043836c84f9585bced296e3e4cf5339137f57fc",
       "members": [
         "ringbuf.c.obj"
       ]
@@ -499,6 +515,7 @@
     {
       "archive": "esp-idf/esp_rom/libesp_rom.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "703ba33bcbb4919c7615ad5196f000681d6e27c22272557b6aefe484433eb7c9",
       "members": [
         "esp_rom_cache_esp32s2_esp32s3.c.obj",
         "esp_rom_efuse.c.obj",
@@ -509,6 +526,7 @@
     {
       "archive": "esp-idf/esp_security/libesp_security.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "68d28ca43ab78473b3a9fe07616353b717c834386f67b7f366aeff1f902859d0",
       "members": [
         "esp_crypto_lock.c.obj",
         "esp_crypto_periph_clk.c.obj",
@@ -520,6 +538,7 @@
     {
       "archive": "esp-idf/esp_stdio/libesp_stdio.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "b67a85fdb7f510a77d37d66c8efdc6e2f7840faf39e5a2ad3493a10153418a1f",
       "members": [
         "stdio_vfs.c.obj"
       ]
@@ -527,6 +546,7 @@
     {
       "archive": "esp-idf/esp_system/libesp_system.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "8e97d2e93dcb767c37498b902300b210be3050732f83e395839d0f490a8ec431",
       "members": [
         "apb_backup_dma.c.obj",
         "cache_err_int.c.obj",
@@ -561,6 +581,7 @@
     {
       "archive": "esp-idf/esp_timer/libesp_timer.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "3eefa550826b20a347284b6862a0ccda631f8ce50768b3af8af01a143044f1c9",
       "members": [
         "esp_timer.c.obj",
         "esp_timer_impl_common.c.obj",
@@ -573,6 +594,7 @@
     {
       "archive": "esp-idf/esp_wifi/libesp_wifi.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "e648ef9bd000434af8c85068daaff4d298a9994c7c182a921c320229efd1ef9f",
       "members": [
         "esp_adapter.c.obj",
         "esp_wifi_regulatory.c.obj",
@@ -586,6 +608,7 @@
     {
       "archive": "esp-idf/freertos/libfreertos.a",
       "package": "SPDXRef-freertos",
+      "sha256": "7e3f3b9849ec3f5e40562ada928e095ddb81e24aafc59d96b0346b03fd33604e",
       "members": [
         "app_startup.c.obj",
         "event_groups.c.obj",
@@ -603,6 +626,7 @@
     {
       "archive": "esp-idf/hal/libhal.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "8beb4e453f60bb76d80c72f1def80c8a9ea770e3514c762e9417dfcf8a9d7a52",
       "members": [
         "cache_hal.c.obj",
         "efuse_hal.c.obj",
@@ -613,6 +637,7 @@
     {
       "archive": "esp-idf/heap/libheap.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "c8d5f093bde47281c434977fc6b7d4d19f13758ca90946d89bf4cc930ddae976",
       "members": [
         "heap_caps.c.obj",
         "heap_caps_base.c.obj",
@@ -626,6 +651,7 @@
     {
       "archive": "esp-idf/http_parser/libhttp_parser.a",
       "package": "SPDXRef-http-parser",
+      "sha256": "4a219d7d8e52241d2fff723b4eba6845ab48e842eb6de4a6b0d15e6799905aff",
       "members": [
         "http_parser.c.obj"
       ]
@@ -633,6 +659,7 @@
     {
       "archive": "esp-idf/log/liblog.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "557a2d662cc7e44a9bae5c94b6653415a789982f3385e196e03c1c425694eefc",
       "members": [
         "log.c.obj",
         "log_binary_heap.c.obj",
@@ -648,6 +675,7 @@
     {
       "archive": "esp-idf/lwip/liblwip.a",
       "package": "SPDXRef-lwip",
+      "sha256": "48141ac0b9933dd1dc5415661c00882ff984f0285497c223c49fb9341f61c425",
       "members": [
         "acd_dhcp_check.c.obj",
         "api_lib.c.obj",
@@ -698,6 +726,7 @@
     {
       "archive": "esp-idf/mbedtls/mbedtls/library/libmbedtls.a",
       "package": "SPDXRef-mbedtls",
+      "sha256": "b5a21bbc605b7def88c853a7cbec32fdd11dae4ccbcc7fb8633ba243ef4d94a6",
       "members": [
         "esp_platform_time.c.obj",
         "esp_psa_crypto_init.c.obj",
@@ -713,6 +742,7 @@
     {
       "archive": "esp-idf/mbedtls/mbedtls/library/libmbedx509.a",
       "package": "SPDXRef-mbedtls",
+      "sha256": "7f9bfafe30d701c3193ff5549f3bdbbf46d1b5ff51acf7e006e2d4f10cc63dfc",
       "members": [
         "x509.c.obj",
         "x509_crt.c.obj",
@@ -722,6 +752,7 @@
     {
       "archive": "esp-idf/mbedtls/mbedtls/tf-psa-crypto/core/libtfpsacrypto.a",
       "package": "SPDXRef-tf-psa",
+      "sha256": "c0baa390cb9608ec05fe85dba3737c4f10e9074007ace39b4894d6a7da493cd8",
       "members": [
         "bignum_alt.c.obj",
         "esp_aes.c.obj",
@@ -759,6 +790,7 @@
     {
       "archive": "esp-idf/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/libmbed-builtin.a",
       "package": "SPDXRef-tf-psa",
+      "sha256": "fdab3aaf59a9206d0123d53900b3d07f66549969609d37f6d4e7745fcb808edc",
       "members": [
         "aes.c.obj",
         "asn1parse.c.obj",
@@ -804,6 +836,7 @@
     {
       "archive": "esp-idf/espressif__mqtt/lib/mqtt_outbox/libmqtt_outbox_lib.a",
       "package": "SPDXRef-mqtt",
+      "sha256": "36319930c5f702b1507d3dd43fe816d850c99479b6da469dfbeab799d0ba25d0",
       "members": [
         "mqtt_outbox.c.obj"
       ]
@@ -811,6 +844,7 @@
     {
       "archive": "esp-idf/espressif__mqtt/lib/mqtt_utils/libmqtt_utils_lib.a",
       "package": "SPDXRef-mqtt",
+      "sha256": "3e1548b40a8198b3d6e460076de110e9325ff24329d8a2177f9c91163515f82a",
       "members": [
         "mqtt_utils.c.obj"
       ]
@@ -818,6 +852,7 @@
     {
       "archive": "esp-idf/espressif__mqtt/libespressif__mqtt.a",
       "package": "SPDXRef-mqtt",
+      "sha256": "ba07dd14b80a115522a70badb0d4f4ae1032da257794996c008cff774d522dd6",
       "members": [
         "mqtt_client.c.obj",
         "mqtt_msg.c.obj",
@@ -827,6 +862,7 @@
     {
       "archive": "esp-idf/nvs_flash/libnvs_flash.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "aeb604dfbbc623881796687b85106c16658903f92457a8e67a2e071b7c9eb408",
       "members": [
         "nvs_api.cpp.obj",
         "nvs_handle_simple.cpp.obj",
@@ -844,6 +880,7 @@
     {
       "archive": "esp-idf/nvs_sec_provider/libnvs_sec_provider.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "210cc66fd7370a71d8cf705393eb81eb55ce63e908c79f732bad40404a7f8da5",
       "members": [
         "nvs_sec_provider.c.obj"
       ]
@@ -851,6 +888,7 @@
     {
       "archive": "esp-idf/pthread/libpthread.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "de9876ac1e11988612d31b3edf4fac7d5c738faa417b25aa09f01f2b50ce6a7a",
       "members": [
         "pthread.c.obj",
         "pthread_cond_var.c.obj",
@@ -862,6 +900,7 @@
     {
       "archive": "esp-idf/soc/libsoc.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "ee6ab74cc18023a61cc66a9a16c3351d779353519147adc4e702fe7452f7c7bf",
       "members": [
         "dport_access_common.c.obj",
         "gpio_periph.c.obj",
@@ -872,6 +911,7 @@
     {
       "archive": "esp-idf/spi_flash/libspi_flash.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "515a2b3a994004712acc137c77db434f7239eeb916c1b87578e0091b3f477281",
       "members": [
         "cache_utils.c.obj",
         "esp_flash_api.c.obj",
@@ -898,6 +938,7 @@
     {
       "archive": "esp-idf/tcp_transport/libtcp_transport.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "35a1613e8efbf82898382d8a5bb71d1134e06dd3355992e89c1c08b1fa2a6c3e",
       "members": [
         "transport.c.obj",
         "transport_internal.c.obj",
@@ -908,6 +949,7 @@
     {
       "archive": "esp-idf/vfs/libvfs.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "68d17632aa4481ddcce07e9a006342ca4f5eda7402e32a6e36f36ed34b287be8",
       "members": [
         "nullfs.c.obj",
         "vfs.c.obj",
@@ -917,6 +959,7 @@
     {
       "archive": "esp-idf/wpa_supplicant/libwpa_supplicant.a",
       "package": "SPDXRef-wpa",
+      "sha256": "7651108276e56fc75c00e34f0c25749e5ee88d8ae8c6b8a343871f3916e7f357",
       "members": [
         "aes-ccm.c.obj",
         "aes-gcm.c.obj",
@@ -966,6 +1009,7 @@
     {
       "archive": "esp-idf/xtensa/libxtensa.a",
       "package": "SPDXRef-xtensa",
+      "sha256": "17b467aba23ccee378c7998151395224e8c3c2fa361082df2da82cbc5bc4bd7e",
       "members": [
         "xtensa_context.S.obj",
         "xtensa_intr.c.obj",
@@ -976,6 +1020,7 @@
     {
       "archive": "framework-espidf/components/bt/controller/lib_esp32c3_family/esp32s3/libbtdm_app.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "ff3538c403108897cf34a74b45251ad2a3d0e1beab70979c2e332832cbf04a6e",
       "members": [
         "aes.o",
         "arch_main.o",
@@ -1035,6 +1080,7 @@
     {
       "archive": "framework-espidf/components/esp_coex/lib/esp32s3/libcoexist.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "a5a83cd6114127a453054929d7ff762c3c4d2241d2192294ba4dedcff75e949d",
       "members": [
         "coexist_api.o",
         "coexist_core.o",
@@ -1046,6 +1092,7 @@
     {
       "archive": "framework-espidf/components/esp_phy/lib/esp32s3/libbtbb.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "80d9976d6347be8b974e963d1a6b6a2f58bb4cff08cb5b0bbbb78e9841e8a018",
       "members": [
         "bt_bb_v2.o"
       ]
@@ -1053,6 +1100,7 @@
     {
       "archive": "framework-espidf/components/esp_phy/lib/esp32s3/libphy.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "29dcc18a035801bd41486d5d59f3caeb62f8ed153533c488828bffef1abb99fd",
       "members": [
         "phy_analog_cal.o",
         "phy_api.o",
@@ -1077,6 +1125,7 @@
     {
       "archive": "framework-espidf/components/esp_wifi/lib/esp32s3/libcore.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "9cd4fdd28486c9708f427a1cd5d5c64e432972949e6564f142ade89d8f8a597e",
       "members": [
         "misc_nvs.o"
       ]
@@ -1084,6 +1133,7 @@
     {
       "archive": "framework-espidf/components/esp_wifi/lib/esp32s3/libespnow.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "206d8682d1c1406a682d87b6229d291e448f7e5f7801d8ba30eff649c04c9fd8",
       "members": [
         "manatick.o"
       ]
@@ -1091,6 +1141,7 @@
     {
       "archive": "framework-espidf/components/esp_wifi/lib/esp32s3/libmesh.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "395c3e893660e20ca23f65e400a5f5b2aa3cf46ad7b13b61c2149366ddc22b05",
       "members": [
         "mesh.o",
         "mesh_common.o",
@@ -1111,6 +1162,7 @@
     {
       "archive": "framework-espidf/components/esp_wifi/lib/esp32s3/libnet80211.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "2be2c71c0f6126dc0467097294d4aa6eb49df90cce734d0a5d61802c9b42d8cd",
       "members": [
         "ieee80211.o",
         "ieee80211_action.o",
@@ -1150,6 +1202,7 @@
     {
       "archive": "framework-espidf/components/esp_wifi/lib/esp32s3/libpp.a",
       "package": "SPDXRef-esp-idf",
+      "sha256": "5e74f8b482f542851dfa595700aa4c6aba4e5152e3bf63659d4f09a70b9fff41",
       "members": [
         "esf_buf.o",
         "hal_ampdu.o",
@@ -1176,6 +1229,7 @@
     {
       "archive": "framework-espidf/components/xtensa/esp32s3/libxt_hal.a",
       "package": "SPDXRef-xtensa",
+      "sha256": "4823e6c657199a6726f3163f15e1222edb85a8a33eeaafd2aad0cc06150cc4ec",
       "members": [
         "interrupts--intlevel.o",
         "state_asm--restore_extra_nw.o",
@@ -1186,6 +1240,7 @@
     {
       "archive": "toolchain-xtensa-esp-elf/picolibc/lib/gcc/xtensa-esp-elf/15.2.0/esp32s3/no-rtti/libgcc.a",
       "package": "SPDXRef-gcc-runtime",
+      "sha256": "c2aa3c7ab3b3b7d89428d211c29316dcf9123151382d73fea5b66b119e4e9b0b",
       "members": [
         "_fixunsdfdi.o"
       ]
@@ -1193,6 +1248,7 @@
     {
       "archive": "toolchain-xtensa-esp-elf/picolibc/xtensa-esp-elf/lib/esp32s3/no-rtti/libc.a",
       "package": "SPDXRef-picolibc",
+      "sha256": "6ce9c3243eaf1b391e1b082d9593d8995d7ffc5c7d9fbb483402f39d5228a0f7",
       "members": [
         "libc_ctype_ctype_.c.o",
         "libc_ctype_tolower.c.o",
@@ -1246,6 +1302,7 @@
     {
       "archive": "toolchain-xtensa-esp-elf/picolibc/xtensa-esp-elf/lib/esp32s3/no-rtti/libstdc++.a",
       "package": "SPDXRef-gcc-runtime",
+      "sha256": "c4ea4a6aff9cfe585c12c7169efb10db7c9093f7206f951492a066c6dee9df16",
       "members": [
         "bad_alloc.o",
         "class_type_info.o",
@@ -1266,11 +1323,116 @@
       ]
     }
   ],
+  "bootloader_linked_archives": [
+    {
+      "archive": "esp-idf/bootloader_support/libbootloader_support.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "cb7728cc107eb4f42f9be7cc49aaa69c349264cfa370ce1cd161d5c54d18427a",
+      "members": [
+        "bootloader_clock_init.c.obj",
+        "bootloader_common_loader.c.obj",
+        "bootloader_console.c.obj",
+        "bootloader_console_loader.c.obj",
+        "bootloader_esp32s3.c.obj",
+        "bootloader_flash.c.obj",
+        "bootloader_flash_config_esp32s3.c.obj",
+        "bootloader_init.c.obj",
+        "bootloader_mem.c.obj",
+        "bootloader_panic.c.obj",
+        "bootloader_random.c.obj",
+        "bootloader_random_esp32s3.c.obj",
+        "bootloader_sha.c.obj",
+        "bootloader_soc.c.obj",
+        "bootloader_utility.c.obj",
+        "esp_image_format.c.obj",
+        "flash_partitions.c.obj"
+      ]
+    },
+    {
+      "archive": "esp-idf/efuse/libefuse.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "070ef1ddab42a48c57423e182b38c85841fab5aea1823975afb1e309e9520773",
+      "members": [
+        "esp_efuse_fields.c.obj"
+      ]
+    },
+    {
+      "archive": "esp-idf/esp_bootloader_format/libesp_bootloader_format.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "31d1c8de124c0708456d2f5a4e779c70d9a88f380fae8d0f22d2e4a37b550538",
+      "members": [
+        "esp_bootloader_desc.c.obj"
+      ]
+    },
+    {
+      "archive": "esp-idf/esp_hal_security/libesp_hal_security.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "06f29be3995541567f4eb90d93bf01aa2ca7990e7ce909ef12cfad03c4d17088",
+      "members": [
+        "mpu_hal.c.obj"
+      ]
+    },
+    {
+      "archive": "esp-idf/esp_hal_uart/libesp_hal_uart.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "888edd99957eab134c8b66feba66e8f2832a69fb08b12f2b7f06a9a2a506f555",
+      "members": [
+        "uart_periph.c.obj"
+      ]
+    },
+    {
+      "archive": "esp-idf/esp_hw_support/libesp_hw_support.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "9b59d01e8b28ca6b8cae28c9bd63abe3cb85f9c85ab040ed4eaf7443fb601ea8",
+      "members": [
+        "cpu_region_protect.c.obj",
+        "rtc_clk.c.obj",
+        "rtc_clk_init.c.obj",
+        "rtc_init.c.obj",
+        "rtc_time.c.obj"
+      ]
+    },
+    {
+      "archive": "esp-idf/esp_rom/libesp_rom.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "a1cf6a2d672650156d2baef198deeab4484b5b26ba514d78b83198db57c36e8c",
+      "members": [
+        "esp_rom_serial_output.c.obj",
+        "esp_rom_sys.c.obj"
+      ]
+    },
+    {
+      "archive": "esp-idf/hal/libhal.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "25b9da0b47f8c3ac4feb0aac18e87ac2a6f3a08ff677f921a2fe25aecc26984a",
+      "members": [
+        "cache_hal.c.obj",
+        "efuse_hal.c.obj",
+        "mmu_hal.c.obj"
+      ]
+    },
+    {
+      "archive": "esp-idf/log/liblog.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "d21535ecb4ffee60e65e567227db388dae8293003bdba18cf89952b3a5dd5506",
+      "members": [
+        "log_timestamp.c.obj"
+      ]
+    },
+    {
+      "archive": "esp-idf/main/libmain.a",
+      "package": "SPDXRef-esp-idf",
+      "sha256": "2b24dd30c608224bbaa7885b0851a736be45e575b06cf5434da6e0d104b3314e",
+      "members": [
+        "bootloader_start.c.obj"
+      ]
+    }
+  ],
   "distribution_file_sha256": {
     "THIRD_PARTY_NOTICES.md": "c1238ece9413b7df263223743bafc9f40701fd577b88a880fb1bd121dfc614aa",
-    "bootloader.bin": "8fc701ed4b0d2e3ef6373c98d950440aa0eee4d8017ae634935b3e68e9389ce5",
-    "firmware.bin": "4117f19dd4188113ccb4a2d2684e8b7bea54909929d9442ceb87b0010487a7b6",
-    "manifest.json": "d4864b17779285bbe5d4b5aa184dbd60b9ab1dd11c8b1e120dea0602f6b79532",
+    "bootloader.bin": "d952f0eed8592272aa41097636fc3d236e90892d47a6acad63af447b8f09adc2",
+    "firmware.bin": "0ee79aa7c4423a2dd763a215b99caa3a1051e230dd67e33649fda05d8651a5db",
+    "manifest.json": "f269e726cd05a28157f1ae27b78a328dc60156d001251f82e10f5b3d0e30acf5",
     "partitions.bin": "c84baba69bc7918a7c502e171045cdcb4e8faa3db25a38c005e72dbace5dbea8"
   }
 }

@@ -2,27 +2,28 @@
   "spdxVersion": "SPDX-2.2",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "OMK Node AtomS3 Lite Native Mesh field-validation package",
-  "documentNamespace": "https://spdx.org/spdxdocs/omk-node-12ee5a98-73af-524f-9511-1568464c7786",
+  "name": "OMK Node AtomS3 Lite Native Mesh V2D-P1-stable-p2",
+  "documentNamespace": "https://spdx.org/spdxdocs/omk-node-ffbc3b88-0204-548d-aaee-8d13e8f1935b",
   "creationInfo": {
     "creators": [
+      "Tool: esp-idf-sbom-1.4.0",
       "Tool: OMK-offline-prebuilt-preparation"
     ],
-    "created": "2026-12-01T09:51:21Z",
+    "created": "2026-12-23T23:34:23Z",
     "licenseListVersion": "3.27"
   },
   "packages": [
     {
       "SPDXID": "SPDXRef-OMK-Node",
       "name": "OMK Node AtomS3 Lite prebuilt distribution",
-      "versionInfo": "cba452e6ac60",
+      "versionInfo": "f6c9d9a497d8",
       "downloadLocation": "NOASSERTION",
       "filesAnalyzed": false,
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "NOASSERTION",
       "copyrightText": "NOASSERTION",
       "licenseComments": "OMK root LICENSE is separate from third-party notices. See provenance.json and ../../LICENSE_AUDIT.md for scoped evidence.",
-      "sourceInfo": "Local atom-s3-lite build from source recorded at cba452e6ac60fd5186c6392f66f55b137cf6d31c. See provenance.json."
+      "sourceInfo": "Clean PlatformIO atom-s3-lite build of V2D-P1-stable-p2 from f6c9d9a497d8023c499350ef408d6e56e503fd3f. See provenance.json."
     },
     {
       "SPDXID": "SPDXRef-esp-idf",
@@ -33,7 +34,7 @@
       "licenseConcluded": "Apache-2.0",
       "licenseDeclared": "Apache-2.0",
       "copyrightText": "Copyright 2010-2026 Espressif Systems (Shanghai) CO LTD",
-      "sourceInfo": "App linker map: esp-idf/app_update/libapp_update.a, esp-idf/bootloader_support/libbootloader_support.a, esp-idf/cxx/libcxx.a, esp-idf/efuse/libefuse.a, esp-idf/esp-tls/libesp-tls.a, esp-idf/esp_app_format/libesp_app_format.a, esp-idf/esp_coex/libesp_coex.a, esp-idf/esp_common/libesp_common.a, esp-idf/esp_driver_dma/libesp_driver_dma.a, esp-idf/esp_driver_gpio/libesp_driver_gpio.a, esp-idf/esp_driver_i2c/libesp_driver_i2c.a, esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a, esp-idf/esp_event/libesp_event.a, esp-idf/esp_hal_ana_conv/libesp_hal_ana_conv.a, esp-idf/esp_hal_clock/libesp_hal_clock.a, esp-idf/esp_hal_dma/libesp_hal_dma.a, esp-idf/esp_hal_gpio/libesp_hal_gpio.a, esp-idf/esp_hal_i2c/libesp_hal_i2c.a, esp-idf/esp_hal_mspi/libesp_hal_mspi.a, esp-idf/esp_hal_pmu/libesp_hal_pmu.a, esp-idf/esp_hal_security/libesp_hal_security.a, esp-idf/esp_hw_support/libesp_hw_support.a, esp-idf/esp_libc/libesp_libc.a, esp-idf/esp_mm/libesp_mm.a, esp-idf/esp_netif/libesp_netif.a, esp-idf/esp_partition/libesp_partition.a, esp-idf/esp_phy/libesp_phy.a, esp-idf/esp_ringbuf/libesp_ringbuf.a, esp-idf/esp_rom/libesp_rom.a, esp-idf/esp_security/libesp_security.a, esp-idf/esp_stdio/libesp_stdio.a, esp-idf/esp_system/libesp_system.a, esp-idf/esp_timer/libesp_timer.a, esp-idf/esp_wifi/libesp_wifi.a, esp-idf/hal/libhal.a, esp-idf/heap/libheap.a, esp-idf/log/liblog.a, esp-idf/nvs_flash/libnvs_flash.a, esp-idf/nvs_sec_provider/libnvs_sec_provider.a, esp-idf/pthread/libpthread.a, esp-idf/soc/libsoc.a, esp-idf/spi_flash/libspi_flash.a, esp-idf/tcp_transport/libtcp_transport.a, esp-idf/vfs/libvfs.a, framework-espidf/components/bt/controller/lib_esp32c3_family/esp32s3/libbtdm_app.a, framework-espidf/components/esp_coex/lib/esp32s3/libcoexist.a, framework-espidf/components/esp_phy/lib/esp32s3/libbtbb.a, framework-espidf/components/esp_phy/lib/esp32s3/libphy.a, framework-espidf/components/esp_wifi/lib/esp32s3/libcore.a, framework-espidf/components/esp_wifi/lib/esp32s3/libespnow.a, framework-espidf/components/esp_wifi/lib/esp32s3/libmesh.a, framework-espidf/components/esp_wifi/lib/esp32s3/libnet80211.a, framework-espidf/components/esp_wifi/lib/esp32s3/libpp.a. Retained members in provenance.json. Retained bootloader inventory in the b7cf402d provenance.",
+      "sourceInfo": "App linker map: esp-idf/app_update/libapp_update.a, esp-idf/bootloader_support/libbootloader_support.a, esp-idf/cxx/libcxx.a, esp-idf/efuse/libefuse.a, esp-idf/esp-tls/libesp-tls.a, esp-idf/esp_app_format/libesp_app_format.a, esp-idf/esp_coex/libesp_coex.a, esp-idf/esp_common/libesp_common.a, esp-idf/esp_driver_dma/libesp_driver_dma.a, esp-idf/esp_driver_gpio/libesp_driver_gpio.a, esp-idf/esp_driver_i2c/libesp_driver_i2c.a, esp-idf/esp_driver_usb_serial_jtag/libesp_driver_usb_serial_jtag.a, esp-idf/esp_event/libesp_event.a, esp-idf/esp_hal_ana_conv/libesp_hal_ana_conv.a, esp-idf/esp_hal_clock/libesp_hal_clock.a, esp-idf/esp_hal_dma/libesp_hal_dma.a, esp-idf/esp_hal_gpio/libesp_hal_gpio.a, esp-idf/esp_hal_i2c/libesp_hal_i2c.a, esp-idf/esp_hal_mspi/libesp_hal_mspi.a, esp-idf/esp_hal_pmu/libesp_hal_pmu.a, esp-idf/esp_hal_security/libesp_hal_security.a, esp-idf/esp_hw_support/libesp_hw_support.a, esp-idf/esp_libc/libesp_libc.a, esp-idf/esp_mm/libesp_mm.a, esp-idf/esp_netif/libesp_netif.a, esp-idf/esp_partition/libesp_partition.a, esp-idf/esp_phy/libesp_phy.a, esp-idf/esp_ringbuf/libesp_ringbuf.a, esp-idf/esp_rom/libesp_rom.a, esp-idf/esp_security/libesp_security.a, esp-idf/esp_stdio/libesp_stdio.a, esp-idf/esp_system/libesp_system.a, esp-idf/esp_timer/libesp_timer.a, esp-idf/esp_wifi/libesp_wifi.a, esp-idf/hal/libhal.a, esp-idf/heap/libheap.a, esp-idf/log/liblog.a, esp-idf/nvs_flash/libnvs_flash.a, esp-idf/nvs_sec_provider/libnvs_sec_provider.a, esp-idf/pthread/libpthread.a, esp-idf/soc/libsoc.a, esp-idf/spi_flash/libspi_flash.a, esp-idf/tcp_transport/libtcp_transport.a, esp-idf/vfs/libvfs.a, framework-espidf/components/bt/controller/lib_esp32c3_family/esp32s3/libbtdm_app.a, framework-espidf/components/esp_coex/lib/esp32s3/libcoexist.a, framework-espidf/components/esp_phy/lib/esp32s3/libbtbb.a, framework-espidf/components/esp_phy/lib/esp32s3/libphy.a, framework-espidf/components/esp_wifi/lib/esp32s3/libcore.a, framework-espidf/components/esp_wifi/lib/esp32s3/libespnow.a, framework-espidf/components/esp_wifi/lib/esp32s3/libmesh.a, framework-espidf/components/esp_wifi/lib/esp32s3/libnet80211.a, framework-espidf/components/esp_wifi/lib/esp32s3/libpp.a. Retained members in provenance.json. Bootloader linker map: esp-idf/bootloader_support/libbootloader_support.a, esp-idf/efuse/libefuse.a, esp-idf/esp_bootloader_format/libesp_bootloader_format.a, esp-idf/esp_hal_security/libesp_hal_security.a, esp-idf/esp_hal_uart/libesp_hal_uart.a, esp-idf/esp_hw_support/libesp_hw_support.a, esp-idf/esp_rom/libesp_rom.a, esp-idf/hal/libhal.a, esp-idf/log/liblog.a, esp-idf/main/libmain.a. Retained members and archive hashes for both images are in provenance.json.",
       "licenseComments": "Full notices and applicable permission texts: THIRD_PARTY_NOTICES.md. See LICENSE_AUDIT.md for obligations and scope."
     },
     {
@@ -239,7 +240,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "4117f19dd4188113ccb4a2d2684e8b7bea54909929d9442ceb87b0010487a7b6"
+          "checksumValue": "0ee79aa7c4423a2dd763a215b99caa3a1051e230dd67e33649fda05d8651a5db"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -247,7 +248,7 @@
         "NOASSERTION"
       ],
       "copyrightText": "NOASSERTION",
-      "comment": "1591376 bytes; segment origin recorded in provenance.json."
+      "comment": "1592112 bytes. Segment origin recorded in provenance.json."
     },
     {
       "SPDXID": "SPDXRef-File-bootloader",
@@ -258,7 +259,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "8fc701ed4b0d2e3ef6373c98d950440aa0eee4d8017ae634935b3e68e9389ce5"
+          "checksumValue": "d952f0eed8592272aa41097636fc3d236e90892d47a6acad63af447b8f09adc2"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -266,7 +267,7 @@
         "NOASSERTION"
       ],
       "copyrightText": "NOASSERTION",
-      "comment": "21088 bytes; segment origin recorded in provenance.json."
+      "comment": "21088 bytes. Segment origin recorded in provenance.json."
     },
     {
       "SPDXID": "SPDXRef-File-partitions",
@@ -285,7 +286,7 @@
         "NOASSERTION"
       ],
       "copyrightText": "NOASSERTION",
-      "comment": "3072 bytes; segment origin recorded in provenance.json."
+      "comment": "3072 bytes. Segment origin recorded in provenance.json."
     },
     {
       "SPDXID": "SPDXRef-File-manifest",
@@ -296,7 +297,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "d4864b17779285bbe5d4b5aa184dbd60b9ab1dd11c8b1e120dea0602f6b79532"
+          "checksumValue": "f269e726cd05a28157f1ae27b78a328dc60156d001251f82e10f5b3d0e30acf5"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -314,7 +315,7 @@
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "3ab77abcb18d16452691225114d1f7ed2da08146f433fab47e2b280bf2f88d29"
+          "checksumValue": "529b417a2c62a2c8e74f4ef6f9275d809e6696ebf1fbceee0574d11b631bafe0"
         }
       ],
       "licenseConcluded": "NOASSERTION",
@@ -501,5 +502,5 @@
       "extractedText": "Written by Joel Sherrill <joel@OARcorp.com>.\n\n COPYRIGHT (c) 1989-2014.\n\n On-Line Applications Research Corporation (OAR).\n\n Permission to use, copy, modify, and distribute this software for any\n purpose without fee is hereby granted, provided that this entire notice\n is included in all copies of any software which is or includes a copy\n or modification of this software.\n\n THIS SOFTWARE IS BEING PROVIDED \"AS IS\", WITHOUT ANY EXPRESS OR IMPLIED\n WARRANTY.  IN PARTICULAR,  THE AUTHOR MAKES NO REPRESENTATION\n OR WARRANTY OF ANY KIND CONCERNING THE MERCHANTABILITY OF THIS\n SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.\n\n $Id$"
     }
   ],
-  "comment": "Field-validation application from the local AtomS3 Lite build. The existing published bootloader and partition table accompany the rebuilt application. See provenance.json for artifact origins and linker-map evidence."
+  "comment": "Reviewed distribution inventory based on the application and bootloader SPDX reports and linker maps from the same clean build. See provenance.json and ../../LICENSE_AUDIT.md."
 }
