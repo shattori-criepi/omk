@@ -4,6 +4,8 @@
 
 #define NATIVE_RECOVERY_LOSS_WINDOW_MS 300000U
 #define NATIVE_RECOVERY_MQTT_BUDGET_MS 300000U
+/* Leave time for two router attempts or MQTT recreation and a new PUBACK. */
+#define NATIVE_RECOVERY_ROOT_RESTART_MS 600000U
 /* Local uplink liveness only; an SDK send success is not a delivery ACK. */
 #define NATIVE_RECOVERY_TX_STALL_MS 180000U
 #define NATIVE_RECOVERY_TX_DEMAND_MS 60000U
@@ -32,6 +34,8 @@ typedef struct {
     bool voting;
     uint64_t inhibit_until, last_ack_ms, demand_since_ms, disconnected_since_ms;
     bool weak_parent_losses;
+    bool root_outage;
+    uint64_t root_outage_since_ms;
     /* First unresolved child outage; link epochs and API success do not reset it. */
     bool child_outage;
     uint64_t child_outage_since_ms;

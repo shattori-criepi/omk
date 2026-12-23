@@ -7,7 +7,7 @@ config OMK_RELAY_RESTART_NODE_ID
         Exact 12-character lowercase Node ID from the physical inventory.
         Empty disables the relay exception. A confirmed, running SEN66 also
         qualifies for the same child-only stuck-send restart.
-        Root is always excluded. Early parent reselection does not need this.
+        Root uplink recovery and early parent reselection do not use this ID.
 
 config MESH_MAX_LAYER
     int "Mesh maximum layer"

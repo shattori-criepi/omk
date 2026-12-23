@@ -144,10 +144,14 @@ def test_diagnostics_fit_payload_at_maximum_values(messages_host):
     assert len(registration) == 12 and "reset_reason" not in registration
 
 
-def test_stall_restart_reason_fits_maximum_status(messages_host):
-    lines = run(messages_host, "diagnostic_limits_restart").splitlines()
+@pytest.mark.parametrize(("case", "reason"), [
+    ("diagnostic_limits_restart", "tx_call_stall"),
+    ("diagnostic_limits_root", "root_outage"),
+])
+def test_restart_reason_fits_maximum_status(messages_host, case, reason):
+    lines = run(messages_host, case).splitlines()
     state = json.loads(lines[0])
-    assert state["mesh_restart"] == "tx_call_stall"
+    assert state["mesh_restart"] == reason
     assert state["reset_reason"] == 3  # ESP_RST_SW
     assert state["rssi_dbm"] == -128 and state["rssi_valid"] is True
     assert state["ble_digest"] == 4219459119

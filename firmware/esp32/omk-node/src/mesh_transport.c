@@ -62,7 +62,7 @@ static const char *TAG = "omk-transport";
 typedef struct {
     native_recovery_action_t action;
     uint32_t epoch, mqtt_generation, parent_connection;
-    uint64_t progress_ms;
+    uint64_t progress_ms, root_outage_since_ms;
     bool repeated_loss;
     bool tx_stall, delivery_stall, quality_bad;
     bool call_stall;
@@ -134,6 +134,9 @@ typedef struct {
     bool qos1_pending;
     uint64_t mqtt_disconnected_ms;
     uint32_t mqtt_generation;
+    /* Spans associations, leases and client replacement in this Root tenure. */
+    bool root_outage;
+    uint64_t root_outage_since_ms;
     /* Bounded local liveness evidence, never an application delivery ACK.
      * Producers record demand even when the local queue rejects their record;
      * the sender marks an upstream SDK call before entering that blocking API. */
@@ -442,10 +445,19 @@ static bool child_delivery_demand(const transport_state_t *s, uint64_t now) {
            now - d->offer_ms <= NATIVE_RECOVERY_TX_DEMAND_MS;
 }
 
+/* Caller holds state_lock. A connected, idle client does not start a timer. */
+static void root_outage_begin_locked(void) {
+    if (state.session.started && state.session.is_root && !state.root_outage) {
+        state.root_outage = true;
+        state.root_outage_since_ms = now_ms();
+    }
+}
+
 /* The netif is never replaced. A role, link or lease change invalidates old
  * MQTT callbacks and queued remote records. Caller holds state_lock. */
 static void invalidate_link_locked(void) {
     mesh_session_invalidate(&state.session);
+    root_outage_begin_locked();
 }
 
 /* Caller holds state_lock (or uses an immutable snapshot). */
@@ -486,6 +498,7 @@ static void observe_role(bool root) {
     if (changed) {
         mq_reset(&quality,now_ms());
         state.child_outage = false;
+        state.root_outage = false;
         state.lease_observation_ready = false;
         memset(state.root_mac, 0, sizeof(state.root_mac));
         state.inhibit_until = now_ms() + 120000;
@@ -531,6 +544,7 @@ static void mesh_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         portENTER_CRITICAL(&state_lock);
         mesh_session_stopped(&state.session);
         state.child_outage = false;
+        state.root_outage = false;
         state.lease_observation_ready = false;
         state.voting = false;
         state.parent_losses = 0;
@@ -577,6 +591,7 @@ static void mesh_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         portENTER_CRITICAL(&state_lock);
         ++state.status.parent_disconnect_count;
         child_outage_begin_locked();
+        root_outage_begin_locked();
         /* Count only actual associated-link losses with usable weak RSSI.
          * Duplicate/other-BSSID events and unknown RSSI add no evidence.
          * Rootless does not change the identity of an associated parent. */
@@ -629,6 +644,7 @@ static void mesh_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         portENTER_CRITICAL(&state_lock);
         if (rootless && !state.session.rootless) {
             memset(state.root_mac, 0, sizeof(state.root_mac));
+            root_outage_begin_locked();
         }
         mesh_session_set_rootless(&state.session, rootless);
         if (rootless) child_outage_begin_locked();
@@ -733,9 +749,13 @@ static bool recovery_valid(const recovery_request_t *request) {
     transport_state_t s = snapshot();
     if (!s.session.started || s.voting ||
         now_ms() < s.inhibit_until || root != s.session.is_root) return false;
-    /* This request belongs to an unresolved outage, not to one association.
-     * Revalidate against its own generation so another failed association cannot
-     * cancel every API attempt. Data and all other recovery retain epoch guards. */
+    /* A duplicate failed association can advance epoch even between the two
+     * router APIs. An actual association, role change or PUBACK cancels it. */
+    if (request->action == REC_ROUTER_RECONNECT)
+        return root && !s.session.parent_connected && s.parent_connection == request->parent_connection &&
+               s.root_outage && s.root_outage_since_ms == request->root_outage_since_ms;
+    /* The child outage also has its own generation. All other requests and
+     * data retain their epoch guards. */
     if (request->action == REC_CHILD_RESELECT && request->child_outage)
         return !s.session.is_root && s.child_outage && s.child_outage_id == request->child_outage_id &&
                (!request->call_stall || (s.call_active && s.call_id == request->call_id &&
@@ -775,8 +795,6 @@ static bool recovery_valid(const recovery_request_t *request) {
         return !root && !s.session.is_root && s.session.parent_connected && !s.session.rootless &&
             s.local_generation==request->local_generation && s.parent_connection==request->parent_connection && q.bad;
     }
-    case REC_ROUTER_RECONNECT:
-        return s.session.is_root && !s.session.parent_connected;
     case REC_DHCP_START:
         return s.session.is_root && s.session.parent_connected &&
                !s.session.rootless && !s.session.has_ip;
@@ -1430,6 +1448,7 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *event
                 ++state.mqtt_generation;
             }
             mesh_session_mqtt_event(&state.session, context->epoch, false);
+            root_outage_begin_locked();
             root_nonce=0;
         }
         portEXIT_CRITICAL(&state_lock);
@@ -1440,9 +1459,10 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *event
          * QoS2. QoS0 enqueue/CONNECTED cannot advance this broker progress. */
         portENTER_CRITICAL(&state_lock);
         if (event->msg_id > 0 && state.active_client == context->client &&
-            state.session.epoch == context->epoch && root_ready(&state)) {
+            state.session.epoch == context->epoch && root_ready(&state) && state.session.mqtt_connected) {
             state.last_puback_ms = now_ms();
             state.qos1_pending = false;
+            state.root_outage = false;
             saturating_increment(&state.status.mqtt_pubacks);
         }
         portEXIT_CRITICAL(&state_lock);
@@ -1752,6 +1772,7 @@ static void bridge_publication(mqtt_context_t *context, origin_route_t routes[RO
             !state.qos1_pending) {
             state.qos1_pending = true;
             state.qos1_demand_ms = now_ms();
+            root_outage_begin_locked();
         }
         portEXIT_CRITICAL(&state_lock);
     }
@@ -1860,8 +1881,29 @@ static void restart_stuck_call(const recovery_request_t *request, const native_r
     if (commit) {
         uint64_t age = now - state.call_started_ms;
         recovery_gate = true;
-        native_restart_record(state.call_id, age > UINT32_MAX ? UINT32_MAX : (uint32_t)age,
+        native_restart_record(RESTART_TX_CALL_STALL, state.call_id, age > UINT32_MAX ? UINT32_MAX : (uint32_t)age,
                               controller->call_attempted);
+    }
+    portEXIT_CRITICAL(&state_lock);
+    if (commit) esp_restart();
+}
+
+static void restart_root_outage(uint64_t since, uint32_t jitter_ms) {
+    if (!esp_mesh_is_root()) return;
+    ESP_LOGE(TAG, "Restart requested: root_outage since_ms=%" PRIu64, since);
+    /* A PUBACK, vote or role change during logging can still cancel. Check
+     * the live outage under the same lock used by MQTT and Mesh callbacks. */
+    bool root = esp_mesh_is_root();
+    portENTER_CRITICAL(&state_lock);
+    uint64_t now = now_ms();
+    bool commit = root && state.session.started && state.session.is_root && !state.voting &&
+        now >= state.inhibit_until && state.root_outage && state.root_outage_since_ms == since &&
+        now >= since && now - since >= NATIVE_RECOVERY_ROOT_RESTART_MS + jitter_ms &&
+        native_restart_budget_available(now);
+    if (commit) {
+        uint64_t age = now - since;
+        recovery_gate = true;
+        native_restart_record(RESTART_ROOT_OUTAGE, 0, age > UINT32_MAX ? UINT32_MAX : (uint32_t)age, false);
     }
     portEXIT_CRITICAL(&state_lock);
     if (commit) esp_restart();
@@ -1870,8 +1912,11 @@ static void restart_stuck_call(const recovery_request_t *request, const native_r
 static void recovery_tick(native_recovery_t *controller, mqtt_context_t *context) {
     reconcile_expired_vote();
     scan_observe_topology();
-    transport_state_t view = snapshot();
     portENTER_CRITICAL(&state_lock);
+    /* Also cover initial connection and client creation failures, which may
+     * have no disconnect callback at all. */
+    if (!state.session.mqtt_connected) root_outage_begin_locked();
+    transport_state_t view = state;
     mesh_quality_view_t q=mq_evaluate(&quality,now_ms(),state.session.started && !state.session.is_root &&
         state.session.parent_connected && !state.session.rootless && !state.voting);
     bool sender_busy=sdk_busy;
@@ -1888,6 +1933,7 @@ static void recovery_tick(native_recovery_t *controller, mqtt_context_t *context
         .inhibit_until = view.inhibit_until, .last_ack_ms = view.last_puback_ms,
         .demand_since_ms = view.qos1_demand_ms,
         .disconnected_since_ms = view.mqtt_disconnected_ms,
+        .root_outage = view.root_outage, .root_outage_since_ms = view.root_outage_since_ms,
         .weak_parent_losses = weak_parent_losses(&view, now_ms()),
         .child_outage = view.child_outage, .child_outage_since_ms = view.child_outage_since_ms,
         .tx_demand = child_tx_demand(&view, now_ms()), .tx_progress = view.tx_progress,
@@ -1895,7 +1941,8 @@ static void recovery_tick(native_recovery_t *controller, mqtt_context_t *context
         .delivery_generation = view.delivery_generation, .delivery_proven_ms = view.delivery.proven_ms,
         .quality_bad=q.bad, .sdk_busy=sender_busy,
         .call_active=view.call_active, .call_id=view.call_id, .call_started_ms=view.call_started_ms,
-        .restart_allowed=native_restart_allowed(now_ms()),
+        .restart_allowed = view.session.is_root ? native_restart_budget_available(now_ms()) :
+                                                native_restart_allowed(now_ms()),
     };
     mesh_diag_demand(input.tx_demand, input.delivery_demand, input.delivery_proven_ms,
                      input.inhibit_until, input.voting);
@@ -1923,6 +1970,7 @@ static void recovery_tick(native_recovery_t *controller, mqtt_context_t *context
     if (action == REC_NONE) return;
     recovery_request_t request = {.action = action, .epoch = view.session.epoch,
                                   .progress_ms = view.last_puback_ms,
+                                  .root_outage_since_ms = view.root_outage_since_ms,
                                   .mqtt_generation = view.mqtt_generation,
                                   .parent_connection = view.parent_connection,
                                   .repeated_loss = action == REC_CHILD_RESELECT &&
@@ -1945,7 +1993,8 @@ static void recovery_tick(native_recovery_t *controller, mqtt_context_t *context
         (request.tx_stall ? DIAG_REC_TX : 0) | (request.delivery_stall ? DIAG_REC_DELIVERY : 0) |
         (request.repeated_loss ? DIAG_REC_REPEATED : 0), false, 0);
     if(action==REC_NODE_RESTART) {
-        restart_stuck_call(&request, controller);
+        if (input.root) restart_root_outage(request.root_outage_since_ms, controller->jitter_ms);
+        else restart_stuck_call(&request, controller);
     } else if(action==REC_CHILD_REPAIR) {
         repair_start(&request);
         (void)repair_tick(&q);

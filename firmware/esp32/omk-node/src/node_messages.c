@@ -126,6 +126,7 @@ static cJSON *heartbeat_record(const mesh_transport_status_t *mesh, int8_t rssi_
     /* Only the existing non-retained heartbeat carries diagnostics. Retained
      * registration and ACK records keep their schema and revision semantics.
      * This is a local snapshot, not a delivery ACK or a recovery trigger. */
+    const char *restart = native_restart_previous_reason();
     bool complete =
         cJSON_AddNumberToObject(root, "mesh_layer", mesh->layer) &&
         cJSON_AddBoolToObject(root, "is_root", mesh->is_root) &&
@@ -137,7 +138,7 @@ static cJSON *heartbeat_record(const mesh_transport_status_t *mesh, int8_t rssi_
         cJSON_AddBoolToObject(root, "has_ip", mesh->has_ip) &&
         cJSON_AddBoolToObject(root, "mqtt_connected", mesh->mqtt_connected) &&
         cJSON_AddNumberToObject(root, "reset_reason", reset_reason) &&
-        (!native_restart_previous_stall() || cJSON_AddStringToObject(root, "mesh_restart", "tx_call_stall")) &&
+        (!restart || cJSON_AddStringToObject(root, "mesh_restart", restart)) &&
         cJSON_AddNumberToObject(root, "parent_disconnect_count", mesh->parent_disconnect_count) &&
         cJSON_AddNumberToObject(root, "root_change_count", mesh->root_change_count) &&
         (mesh->last_disconnect_valid ?

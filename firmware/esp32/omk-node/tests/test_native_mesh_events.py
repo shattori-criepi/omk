@@ -138,6 +138,9 @@ void mesh_diag_root(const mesh_wire_message_t *m,unsigned stage) { assert(!m || 
     "rec_mqtt_flap", "rec_mqtt_flap_jitter", "rec_mqtt_flap_progress",
     "rec_mqtt_flap_ack_race", "rec_mqtt_flap_failure", "rec_mqtt_budget_disconnected",
     "rec_mqtt_demand_epoch",
+    "rec_uplink_ap_storm", "rec_uplink_ap_jitter", "rec_uplink_ap_error", "rec_uplink_broker",
+    "rec_uplink_stall", "rec_uplink_ack", "rec_uplink_role", "rec_uplink_sdk", "rec_uplink_stop",
+    "rec_uplink_vote", "rec_uplink_limit",
 ])
 def test_native_transport_events(events_host, case):
     subprocess.run([str(events_host), case], check=True, timeout=10)

@@ -110,6 +110,11 @@ native_recovery_action_t native_recovery_select(native_recovery_t *s,
         if (in->restart_allowed) return REC_NONE;
     }
     if (in->recovery_busy || !in->started || in->voting || now < in->inhibit_until) return REC_NONE;
+    /* The Root outage spans AP, lease and MQTT generations. Even successful
+     * recovery requests leave it open until the broker acknowledges a publish. */
+    if (in->root && in->root_outage && in->restart_allowed && now >= in->root_outage_since_ms &&
+        now - in->root_outage_since_ms >= NATIVE_RECOVERY_ROOT_RESTART_MS + s->jitter_ms)
+        return REC_NODE_RESTART;
     /* A completed natural reconnection is the safe opportunity to act on
      * repeated weak losses. Link epochs and individual PUBACKs are not proof
      * of sustained RF stability. Do not apply the continuous-outage grace
@@ -135,7 +140,11 @@ native_recovery_action_t native_recovery_select(native_recovery_t *s,
                          (call_due ? REC_CHILD_TX_STALL | REC_CHILD_CALL_STALL : 0);
         return REC_CHILD_RESELECT;
     }
-    if (now - s->episode_ms < 120000 + s->jitter_ms) return REC_NONE;
+    /* Failed associations each advance epoch. Keep the original grace for
+     * DHCP and MQTT, but don't let duplicate disconnects defer AP recovery. */
+    uint64_t grace_start = in->root && !in->parent && in->root_outage ?
+                           in->root_outage_since_ms : s->episode_ms;
+    if (now < grace_start || now - grace_start < 120000 + s->jitter_ms) return REC_NONE;
     unsigned causes = 0;
     if(in->quality_bad && !in->root && in->parent && !in->rootless)
         causes |= REC_CHILD_QUALITY;

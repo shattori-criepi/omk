@@ -208,15 +208,16 @@ static void driver(void) {
     d->connected(false); assert(!node_messages_sen66_connected());
     d->connected(true); assert(node_messages_sen66_connected()); d->diagnostics(4,2); reset_output(); send_state(); p=last(); number(p,"sen66_rc",4); number(p,"sen66_to",2); cJSON_Delete(p); d->close(ctx); free(ctx);
 }
-static bool previous_stall;
-bool native_restart_previous_stall(void) { return previous_stall; }
+static const char *previous_reason;
+const char *native_restart_previous_reason(void) { return previous_reason; }
 int main(int argc,char **argv) {
     assert(argc==2); sen66_measurement_t s=sample(); command("{\"protocol_version\":2,\"revision\":8,\"logical_id\":null}"); assert(!apply_count && !publish_count);
     assert(node_messages_publish_sen66(saved_id,&s)==ESP_ERR_INVALID_STATE);
     if(!strcmp(argv[1],"start")) { identity_error=ESP_FAIL; assert(node_messages_start()==ESP_FAIL); assert(!identity[0]); identity_error=0; }
     if(!strncmp(argv[1],"diagnostic_limits",17) || !strncmp(argv[1],"registration_limits",19))
         fake_reset_reason=ESP_RST_CPU_LOCKUP;
-    if(!strcmp(argv[1],"diagnostic_limits_restart")) { previous_stall=true; fake_reset_reason=(esp_reset_reason_t)3; }
+    if(!strcmp(argv[1],"diagnostic_limits_restart")) { previous_reason="tx_call_stall"; fake_reset_reason=(esp_reset_reason_t)3; }
+    if(!strcmp(argv[1],"diagnostic_limits_root")) { previous_reason="root_outage"; fake_reset_reason=(esp_reset_reason_t)3; }
     assert(node_messages_start()==ESP_OK && node_messages_start()==ESP_OK && task_count==1);
     if(!strcmp(argv[1],"schema")) { node_messages_set_sen66_connected(true); node_messages_set_sen66_diagnostics(12,3); send_state(); assert(node_messages_publish_sen66(saved_id,&s)==ESP_OK); assert(ble()==ESP_OK); for(int i=0;i<publish_count;i++) puts(packets[i]); }
     else if(!strncmp(argv[1],"cadence_",8)) {
@@ -260,7 +261,7 @@ int main(int argc,char **argv) {
         mesh_status.mqtt_pubacks=mesh_status.recovery_votes=mesh_status.recovery_demotions=UINT16_MAX;
         mesh_status.recovery_error=INT32_MIN;
         mesh_status.last_disconnect_valid=true; mesh_status.last_disconnect_reason=255; mesh_status.last_disconnect_rssi=INT8_MIN;
-        if (previous_stall || !strcmp(argv[1],"diagnostic_limits_null")) mesh_status.last_disconnect_valid=false;
+        if (previous_reason || !strcmp(argv[1],"diagnostic_limits_null")) mesh_status.last_disconnect_valid=false;
         if(!strncmp(argv[1],"registration_limits",19)) {
             bool ack=!strcmp(argv[1],"registration_limits_ack");
             publish(ack ? MESH_MESSAGE_REGISTRATION_ACK : MESH_MESSAGE_REGISTRATION_STATUS,

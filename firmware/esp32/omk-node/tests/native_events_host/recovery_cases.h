@@ -216,9 +216,11 @@ static void test_mqtt_reconnect_stall(void) {
     at_ms(247000); recovery_tick(&r,&c); assert(mqtt_destroys==1 && mqtt_disconnects==1);
 }
 #include "repeated_cases.h"
+#include "root_outage_cases.h"
 
 static void test_recovery(const char *mode) {
-    if(!strncmp(mode,"rec_repeat_",11)) test_repeated_link(mode);
+    if(!strncmp(mode,"rec_uplink_",11)) test_root_outage(mode);
+    else if(!strncmp(mode,"rec_repeat_",11)) test_repeated_link(mode);
     else if(!strncmp(mode,"rec_loss_",9)) test_loss_validation(mode);
     else if(!strncmp(mode,"rec_mqtt_flap",13)) test_mqtt_flapping(mode);
     else if(!strcmp(mode,"rec_mqtt_budget_disconnected")) test_mqtt_budget_disconnected();

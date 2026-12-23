@@ -31,8 +31,11 @@ static void test_repeated_link(const char *mode) {
     if(!root) child_receipt_recovered();
     if(strstr(mode,"other")) {
         other_parent(); assert(!state.parent_losses);
+        if(root) {
+            client_ready(&c); offer_publication(&c,MESH_MESSAGE_REGISTRATION_STATUS); puback(&c,1);
+        }
         recovery_tick(&r,&c); assert(!vote_calls && !reselect_calls);
-        at_ms(1000000); recovery_tick(&r,&c); assert(!vote_calls && !reselect_calls);
+        at_ms(1000000); recovery_tick(&r,&c); assert(!vote_calls && !reselect_calls && !restart_calls);
         return;
     }
     if(strstr(mode,"role")) {
@@ -87,11 +90,15 @@ static void test_repeated_link(const char *mode) {
         at_ms(180000+i*60000); router_loss(-85,true); connected(root);
         recovery_tick(&r,&c); assert(vote_calls+reselect_calls==1);
     }
+    /* Isolate the 15-minute RF cooldown from an unrelated broker outage. */
+    if(root) {
+        client_ready(&c); offer_publication(&c,MESH_MESSAGE_REGISTRATION_STATUS); puback(&c,1);
+    }
     at_ms(due-1); recovery_tick(&r,&c); assert(vote_calls+reselect_calls==1);
     at_ms(due+1); recovery_tick(&r,&c);
     /* Child's short cooldown can end with still-valid evidence. */
     unsigned expected=root ? 1 : 2;
-    assert(vote_calls+reselect_calls==expected);
+    assert(vote_calls+reselect_calls==expected && !restart_calls);
     if(root) {
         for(unsigned i=0;i<3;++i) {
             at_ms(due+10000+i*10000); router_loss(-85,true); connected(true);

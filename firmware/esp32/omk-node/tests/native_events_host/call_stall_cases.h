@@ -99,20 +99,21 @@ static void test_call_stall(const char *mode) {
     if(!strcmp(mode,"call_restart_limit")) {
         native_restart_init(CONFIG_OMK_RELAY_RESTART_NODE_ID);
         assert(native_restart_allowed(0));
-        native_restart_record(7,180000,true);
+        native_restart_record(RESTART_TX_CALL_STALL,7,180000,true);
         reset_reason=ESP_RST_SW; native_restart_init(CONFIG_OMK_RELAY_RESTART_NODE_ID);
-        assert(native_restart_previous_stall());
+        assert(!strcmp(native_restart_previous_reason(),"tx_call_stall"));
+        assert(!native_restart_budget_available(3599999) && native_restart_budget_available(3600000));
         assert(!native_restart_allowed(3599999) && native_restart_allowed(3600000));
         /* Another software reset must not clear the restriction or repeat
          * attribution to the previous automatic restart. */
         native_restart_init(CONFIG_OMK_RELAY_RESTART_NODE_ID);
-        assert(!native_restart_previous_stall() && !native_restart_allowed(180000));
+        assert(!native_restart_previous_reason() && !native_restart_allowed(180000));
         native_restart_init("sensor-node"); assert(!native_restart_allowed(7200000));
         sen66_running=true;
         assert(!native_restart_allowed(3599999) && native_restart_allowed(3600000));
         sen66_running=false;
         reset_reason=ESP_RST_POWERON; native_restart_init(CONFIG_OMK_RELAY_RESTART_NODE_ID);
-        assert(native_restart_allowed(0) && !native_restart_previous_stall());
+        assert(native_restart_allowed(0) && !native_restart_previous_reason());
         return;
     }
     if(!strcmp(mode,"call_restart") || !strcmp(mode,"call_cancel") ||
