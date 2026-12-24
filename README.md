@@ -78,7 +78,7 @@ OMKで動作確認している推奨構成は次のとおりです。
 
 ## OMKを開発する
 
-DashboardでAtomS3 Liteを初回セットアップ・再セットアップすると、Gatewayで取得した `main` に同梱されているNative Meshファームウェアを書き込みます。現行の配布ファームウェアの確認方法は[Nodeの配布ファームウェア](firmware/esp32/omk-node/README.md#配布ファームウェア)を参照してください。
+DashboardでAtomS3 Liteを初回セットアップ・更新・再セットアップすると、Gatewayで取得した `main` に同梱されているNative Meshファームウェアを書き込みます。設定済みNodeには「ファームウェアを更新」を使うと、Wi-Fi設定とLogical IDを保持できます。現行の配布ファームウェアの確認方法は[Nodeの配布ファームウェア](firmware/esp32/omk-node/README.md#配布ファームウェア)を参照してください。
 
 - [アーキテクチャ](docs/developer/architecture.md)
 - [開発ガイド](docs/developer/development.md)

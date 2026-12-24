@@ -138,6 +138,101 @@ def test_existing_credential_is_unchanged(package, tmp_path, hardware):
     assert len(hardware) == 1 and credential.read_bytes() == original
 
 
+@pytest.mark.parametrize('logical_id', ['sen66-001', None])
+def test_update_preserves_settings_and_waits_for_live_node(tmp_path, monkeypatch, logical_id):
+    credential = saved_credential(tmp_path)
+    before = credential.read_bytes()
+    stages, commands = [], []
+    def forbidden(*args, **kwargs):
+        pytest.fail('Update attempted provisioning')
+    for name in ('provision', 'clear_wifi', 'read_gateway_wifi', 'verify_reinitialize'):
+        monkeypatch.setattr(setup.usb, name, forbidden)
+    monkeypatch.setattr(setup.time, 'sleep', lambda _: None)
+    def identify(device, **kwargs):
+        assert device == DEVICE
+        return dict(node_id=NODE, protocol_version=2, wifi_configured=True)
+    monkeypatch.setattr(setup.usb, 'identify', identify)
+    def tool(device, args, code):
+        assert device == DEVICE
+        commands.append(args)
+        if args[-1] == 'read_mac':
+            return 'Chip is ESP32-S3\nMAC: '+MAC
+        assert args[:3] == ['--chip', 'esp32s3', 'write_flash']
+        assert args[3::2] == ['0x00000000', '0x00008000', '0x00010000']
+        assert [Path(path).name for path in args[4::2]] == ['bootloader.bin', 'partitions.bin', 'firmware.bin']
+        assert all(Path(path).parent != setup.PACKAGE for path in args[4::2])
+    monkeypatch.setattr(setup, 'esptool', tool)
+    class Heartbeat:
+        returncode = 0
+        def communicate(self, **kwargs):
+            return json.dumps(dict(protocol_version=2, node_id=NODE, reg_err=0, logical_id=logical_id,
+                                   registration_state='registered' if logical_id else 'provisioned')), ''
+    def subscribe(command, **kwargs):
+        assert command[-1] == f'omk/node/{NODE}/status' and '-R' in command
+        assert command[command.index('-W')+1] == '120'
+        return Heartbeat()
+    monkeypatch.setattr(setup.subprocess, 'Popen', subscribe)
+    setup.update_firmware('/dev/ttyACM0', NODE, stages.append, store=credential.parent)
+    assert [args[-1] for args in commands[:2]] == ['read_mac', 'read_mac']
+    assert len(commands) == 4 and 'write_flash' in commands[2] and commands[3] == ['read_mac']
+    assert stages == ['validating_firmware', 'checking_device', 'flashing_firmware', 'waiting_for_node', 'waiting_for_online']
+    assert credential.read_bytes() == before
+
+
+@pytest.mark.parametrize('case', ['unidentified', 'wifi_unset', 'missing', 'wrong_node', 'invalid',
+                                  'duplicate', 'unknown_state', 'reinitialize_pending'])
+def test_update_rechecks_eligibility_before_reset(tmp_path, package, hardware, monkeypatch, case):
+    identity = dict(node_id=NODE, protocol_version=2, wifi_configured=case != 'wifi_unset')
+    monkeypatch.setattr(setup.usb, 'identify', lambda device: None if case == 'unidentified' else identity)
+    monkeypatch.setattr(setup, 'read_mac', lambda *a, **kw: pytest.fail('Unexpected reset'))
+    store = tmp_path/'store/nodes'
+    if case != 'missing':
+        credential = saved_credential(tmp_path)
+        saved = json.loads(credential.read_text())
+        if case == 'wrong_node': saved['node_id'] = '0'*12
+        if case == 'invalid': saved['provisioning_secret'] = 'bad'
+        if case in ('unknown_state', 'reinitialize_pending'): saved['setup_state'] = case
+        content = json.dumps(saved)
+        if case == 'duplicate': content = '{"node_id":"000000000000",' + content[1:]
+        credential.write_text(content)
+    with pytest.raises(ProvisioningError, match='firmware_update_unavailable'):
+        setup.update_firmware(DEVICE, NODE, lambda _: None, package=package, store=store)
+    assert hardware == []
+
+
+@pytest.mark.parametrize('failure', ['node_identity_changed', 'firmware_write_failed', 'node_reappearance_timeout',
+                                     'wifi_not_configured', 'mqtt_registration_timeout'])
+def test_failed_update_never_falls_back_to_setup(package, tmp_path, hardware, monkeypatch, failure):
+    credential = saved_credential(tmp_path)
+    before = credential.read_bytes()
+    identity = dict(node_id=NODE, protocol_version=2, wifi_configured=True)
+    monkeypatch.setattr(setup.usb, 'identify', lambda device: identity)
+    monkeypatch.setattr(setup.usb, 'read_gateway_wifi', lambda: pytest.fail('Unexpected Wi-Fi setup'))
+    def fail(*args, **kwargs):
+        raise ProvisioningError(failure)
+    if failure == 'node_identity_changed':
+        macs = iter([MAC, '02:00:00:00:00:02'])
+        monkeypatch.setattr(setup, 'read_mac', lambda *a, **kw: next(macs))
+    elif failure == 'firmware_write_failed':
+        def write(device, args, code):
+            hardware.append((args, code))
+            fail()
+        monkeypatch.setattr(setup, 'esptool', write)
+    elif failure == 'node_reappearance_timeout':
+        monkeypatch.setattr(setup, 'wait_for_node', fail)
+    else:
+        monkeypatch.setattr(setup, 'wait_for_node', lambda *a: dict(identity, wifi_configured=failure != 'wifi_not_configured'))
+        class WrongNode:
+            returncode = 0
+            def communicate(self, **kwargs):
+                return json.dumps(dict(node_id='0'*12, protocol_version=2, registration_state='provisioned', reg_err=0)), ''
+        monkeypatch.setattr(setup.subprocess, 'Popen', lambda *a, **kw: WrongNode())
+    with pytest.raises(ProvisioningError, match=failure):
+        setup.update_firmware(DEVICE, NODE, lambda _: None, package=package, store=credential.parent)
+    assert [code for _, code in hardware] == ([] if failure == 'node_identity_changed' else ['firmware_write_failed'])
+    assert credential.read_bytes() == before
+
+
 def test_new_confirmation_and_recovery(package, tmp_path, hardware, monkeypatch):
     monkeypatch.setattr(setup.usb, 'identify', lambda *a: None)
     with pytest.raises(ProvisioningError, match='confirmation'): execute(package, tmp_path)
@@ -254,7 +349,7 @@ def test_job_lock_lifecycle_and_sanitized_failure(monkeypatch):
     assert entered.wait(3) and operation.locked() and serial.locked()
     assert not controller.start(DEVICE, NODE, False)
     release.set(); controller.worker.join(3)
-    assert controller.status() == dict(stage='failed', node_id=NODE, error='setup_failed')
+    assert controller.status() == dict(operation='setup', stage='failed', node_id=NODE, error='setup_failed')
     assert not operation.locked() and not serial.locked()
 
 
@@ -362,6 +457,8 @@ def test_hash_mismatch_stops_all_esptool_calls(package, tmp_path, monkeypatch):
     monkeypatch.setattr(setup, 'esptool', lambda *a: calls.append(a))
     (package/'firmware.bin').write_bytes(b'corrupt')
     with pytest.raises(ProvisioningError, match='firmware_package_invalid'): execute(package, tmp_path, True)
+    with pytest.raises(ProvisioningError, match='firmware_package_invalid'):
+        setup.update_firmware(DEVICE, NODE, lambda _: None, package=package, store=tmp_path/'store/nodes')
     assert calls == []
 
 

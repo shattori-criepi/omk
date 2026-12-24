@@ -20,7 +20,7 @@ heartbeatの `recovery.req` は復旧処理の選択回数、`ok` は処理が�
 
 ## 配布ファームウェア
 
-Dashboardの初回セットアップと再セットアップは、Gatewayで取得した `main` の `prebuilt/atom-s3-lite/` にある配布ファームウェアを使います。同じMeshに参加させるNodeはNative Mesh版に揃えてください。
+Dashboardの初回セットアップ、通常更新、再セットアップは、Gatewayで取得した `main` の `prebuilt/atom-s3-lite/` にある配布ファームウェアを使います。同じMeshに参加させるNodeはNative Mesh版に揃えてください。
 
 配布ファイルのサイズとSHA-256は[manifest.json](prebuilt/atom-s3-lite/manifest.json)、ビルドの由来と実環境試験の結果は[provenance.json](prebuilt/atom-s3-lite/provenance.json)を参照してください。第三者ソフトウェアの許諾は[第三者通知](prebuilt/atom-s3-lite/THIRD_PARTY_NOTICES.md)に記載しています。
 
@@ -104,7 +104,7 @@ Dashboardの再セットアップも専用APIと確認画面を使用します�
 
 rawな`pio run -t upload`やesptool eraseは正式更新手順ではありません。
 
-通常更新の書込み先はbootloader（`0x0`）、partition table（`0x8000`）、app（`0x10000`）です。現行partition tableのNVS（`0x9000`〜`0xefff`）とfactory secret（`0xf000`〜`0xffff`）を含まず、Wi-Fi credentialとLogical IDを消去しません。通常起動もNVS全消去を行いません。DashboardのUSB setupも既存Nodeではこの3領域だけを書き込みますが、その後にGatewayのWi-Fi情報を設定し直す処理があります。既存Wi-Fi設定をそのまま保持するfirmware更新には、上記の通常更新手順を使います。
+通常更新の書込み先はbootloader（`0x0`）、partition table（`0x8000`）、app（`0x10000`）です。現行partition tableのNVS（`0x9000`〜`0xefff`）とfactory secret（`0xf000`〜`0xffff`）を含まず、Wi-Fi credentialとLogical IDを消去しません。通常起動もNVS全消去を行いません。Dashboardの[「ファームウェアを更新」](../../../docs/user/node-maintenance.md#ファームウェアを更新する)も同じ3領域にGateway同梱の配布版を書き込み、保存済みWi-Fiでのオンライン復帰を確認します。初回セットアップと再セットアップは書込み後にGatewayのWi-Fi情報を送信します。
 
 登録済みNodeはNVSから復元した `logical_id` とrevisionをRoot経由でretained `registration/status` に送るため、新品Gateway・新brokerでも再登録操作や旧ACKなしでLogical IDを復元できます。これは通常更新scriptのcredential検証とは別の仕組みです。更新済みNodeの状態復元自体に旧Gatewayのファイルは必要ありません。`provisioned`状態ではIDを出力せず、再接続時に設定ACKを作り直すこともしません。
 

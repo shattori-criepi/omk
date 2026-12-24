@@ -521,6 +521,39 @@ const button = {disabled: false, dataset: {device: candidate.device, nodeId: can
     subprocess.run(['node', '-e', javascript], check=True, capture_output=True, text=True, timeout=10)
 
 
+def test_update_requires_confirmation_and_reports_online_or_failure_without_reset():
+    script = (ROOT/'app/static/admin.js').read_text()
+    setup_js = script[script.index('const usbSetupStages'):script.index('// Restore progress')]
+    harness = r'''
+const assert = require('node:assert/strict');
+const statusLine = {}, requests = [], renderNodes = () => {}, loadNodes = async () => {};
+let usbProvisioningInProgress = false, approved = false;
+const window = {confirm(message) {
+  for (const label of ['ファームウェア', '000000000001', 'Wi-Fi', 'Logical ID', '保持']) assert(message.includes(label));
+  return approved;
+}};
+const job = {operation: 'update', stage: 'failed', error: 'mqtt_registration_timeout', node_id: '000000000001'};
+const api = async (path, options) => {
+  if (options?.method === 'POST') requests.push([path, JSON.parse(options.body)]);
+  return job;
+};
+''' + setup_js + r'''
+(async () => {
+  const button = {dataset: {device: '/dev/ttyACM0', nodeId: job.node_id, update: 'true'}, closest: () => ({querySelector: () => null})};
+  await submitUsbProvision(button);
+  assert.equal(requests.length, 0);
+  approved = true;
+  await submitUsbProvision(button);
+  assert.deepEqual(requests, [['/setup/usb-update', {device: button.dataset.device, node_id: job.node_id}]]);
+  assert(statusLine.textContent.includes('ファームウェア更新失敗') && !statusLine.textContent.includes('再セットアップ'));
+  job.stage = 'completed'; job.error = null;
+  await pollUsbSetup(false, true);
+  assert(statusLine.textContent.includes('ファームウェア更新完了') && statusLine.textContent.includes('オンライン復帰'));
+})().catch(error => {console.error(error); process.exitCode = 1;});
+'''
+    subprocess.run(['node', '-e', harness], check=True, capture_output=True, text=True, timeout=10)
+
+
 def test_usb_setup_action_matches_credential_and_wifi_state_without_duplicate_buttons():
     script = (ROOT/'app/static/admin.js').read_text()
     rendering = script[script.index('function nodeCard'):script.index('function saveNodeInputState')]
@@ -532,17 +565,20 @@ const usbCandidatesByNodeId = new Map();
 ''' + rendering + r'''
 const base = {device: '/dev/ttyACM0', node_id: '000000000001', kind: 'omk_node'};
 const setupLabel = 'OMK Nodeをセットアップ';
-const resetLabel = 'OMK Nodeを再セットアップ';
-const retryLabel = 'OMK Nodeの再セットアップを再試行';
+const updateLabel = 'ファームウェアを更新';
+const resetLabel = 'OMK Nodeを再セットアップ（設定を初期化）';
+const retryLabel = 'OMK Nodeの再セットアップを再試行（設定を初期化）';
 const cases = [
   [{kind: 'unconfirmed_esp32s3', credential_state: 'missing', wifi_configured: false}, setupLabel],
   [{credential_state: 'missing', wifi_configured: true}, resetLabel],
   [{credential_state: 'missing', wifi_configured: false}, resetLabel],
   [{credential_state: 'reinitialize_pending', wifi_configured: true}, retryLabel],
   [{credential_state: 'reinitialize_pending', wifi_configured: false}, retryLabel],
-  [{credential_state: 'present', wifi_configured: true}, resetLabel],
+  [{credential_state: 'present', wifi_configured: true}, updateLabel],
   [{credential_state: 'present', wifi_configured: false}, setupLabel],
   [{credential_state: 'invalid', wifi_configured: false}, resetLabel],
+  [{credential_state: 'invalid', wifi_configured: true}, resetLabel],
+  [{wifi_configured: true}, resetLabel],
   [{kind: 'recovery_required', credential_state: 'present', wifi_configured: false}, resetLabel],
   [{kind: 'recovery_required', credential_state: 'reinitialize_pending', wifi_configured: false}, retryLabel],
 ];
@@ -550,7 +586,13 @@ assert.equal(usbSetupControls(null), '');
 for (const [fields, expected] of cases) {
   const candidate = {...base, ...fields};
   const markup = usbSetupControls(candidate);
-  assert.equal((markup.match(/class="provision-usb-node"/g) || []).length, 1, JSON.stringify(fields));
+  const canUpdate = expected === updateLabel;
+  assert.equal((markup.match(/class="provision-usb-node/g) || []).length, canUpdate ? 2 : 1, JSON.stringify(fields));
+  assert.equal(markup.includes('data-update="true"'), canUpdate);
+  if (canUpdate) {
+    assert(markup.includes('class="provision-usb-node primary"'));
+    assert(markup.indexOf(updateLabel) < markup.indexOf(resetLabel));
+  }
   assert(markup.includes(`>${expected}</button>`), JSON.stringify(fields));
   assert.equal(markup.includes('data-reinitialize="true"'), expected !== setupLabel);
   assert.equal(markup.includes('class="confirm-atom"'), candidate.kind === 'unconfirmed_esp32s3');
@@ -560,18 +602,19 @@ for (const [fields, expected] of cases) {
   }
   usbProvisioningInProgress = true;
   const busy = usbSetupControls(candidate);
-  assert.equal((busy.match(/class="provision-usb-node"/g) || []).length, 1);
-  assert(busy.includes('disabled>セットアップ中…</button>'));
+  assert.equal((busy.match(/<button [^>]*disabled>/g) || []).length, canUpdate ? 2 : 1);
   usbProvisioningInProgress = false;
 }
 const healthy = {...base, credential_state: 'present', wifi_configured: true};
 usbCandidatesByNodeId.set(base.node_id, healthy);
 const registered = nodeCard({node_id: base.node_id, registration_state: 'registered', logical_id: 'sen66-001', attached_sensors: ['SEN66'], online: true});
 assert(!registered.includes(setupLabel));
-assert(registered.includes(resetLabel));
+assert(registered.includes(updateLabel) && registered.includes(resetLabel));
 for (const label of ['sen66-001', 'Logical IDを変更', 'Logical ID登録を解除']) assert(registered.includes(label));
 const provisioned = nodeCard({node_id: base.node_id, registration_state: 'provisioned', attached_sensors: ['SEN66'], online: true});
 assert(provisioned.includes('Logical IDを登録'));
 assert(provisioned.includes(resetLabel) && !provisioned.includes(setupLabel));
+const relay = nodeCard({node_id: base.node_id, registration_state: 'provisioned', attached_sensors: [], online: true});
+assert(relay.includes(updateLabel) && !relay.includes('Logical IDを登録'));
 '''
     subprocess.run(['node', '-e', harness], check=True, capture_output=True, text=True, timeout=10)

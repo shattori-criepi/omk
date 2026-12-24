@@ -43,13 +43,16 @@ setup開始時に公開ttyACM名をallowlist内の優先パス（存在すれば
 
 - `GET /api/nodes/usb-candidates`: 既存Node／未確認ESP32-S3／復旧必要をkindで分類。setup中はcacheのみ。公開deviceはttyACM名とし、MACを含み得るby-id文字列をAPI/UIへ出さない。
 - `POST /api/nodes/usb-setup`: device、node_id、strict booleanのconfirm_atom_s3_liteだけを受け付け202を返す。追加fieldは拒否。
-- `GET /api/nodes/usb-setup/status`: stage、node_id、安全なerror codeのみ。
+- `POST /api/nodes/usb-update`: 設定済みNodeの通常更新。deviceとnode_idだけを受け付け、同じlockとstatusを使用する。USB identifyのNode IDとWi-Fi設定済み状態、Gatewayのcredential（Node ID、board、secret形式、再セットアップ途中でないこと）を実行時に再確認する。
+- `GET /api/nodes/usb-setup/status`: operation（setup、update、reinitialize）、stage、node_id、安全なerror codeを返す。
 - `POST /api/nodes/usb-provision`: 既存Wi-Fiのみの互換APIとして維持。標準UIはsetupを使用。
 - `POST /api/nodes/usb-reinitialize`: 使用済みNodeの明示的な再セットアップ。旧PoP・Wi-Fi・Logical IDを置換/解除し、通常setupと同じlock・statusを使用する。[再試行とcredentialの扱い](../../services/system-manager/README.md#usb-node-setup)を参照する。
 
 setupはoperation lockとserial access lockを既存provisioningと共有し同時に1件。setup中のcandidate pollingはcacheのみを返しportを開かない。idle時はserial lockの下で探索する。system-managerは既存非rootユーザーで動作し、setupでdialout groupを追加する。flash用sudo/helperや任意コマンドAPIは追加しない。ブラウザからはDashboard backendを通しBearer tokenを公開しない。
 
 Wi-Fi送信後は対象node_idの新しいMQTT registration status（provisioned/registered）を待つ。setupではmosquitto_sub -Rで過去のretained statusだけによる誤成功を防ぐ。受信は現在のGatewayへの接続確認になるが、Mesh経路の全hop検査は行わない。タイムアウトは失敗とし、Wi-Fi設定済みだけでsetup完了に置き換えない。
+
+通常更新は検証済みの3セグメントだけを書き込む。[esptool v4の消去単位](https://docs.espressif.com/projects/esptool/en/release-v4/esp32s3/esptool/basic-commands.html#erasing-flash-before-write)の4 KiBで切り上げても、[パーティション表](../../firmware/esp32/omk-node/partitions.csv)のNVSとfactory_secretには達しない。ESP-IDFでいう[factoryアプリ](https://docs.espressif.com/projects/esp-idf/en/v6.0.1/esp32s3/api-guides/partition-tables.html)は更新対象のfirmware.binを指す。AP設定の取得、Wi-Fi送信、credentialや登録情報の書き換えは行わない。USB再認識とeFuse照合後にWi-Fi設定済み状態を確認し、対象Nodeの新しい非retained heartbeat（`omk/node/<node_id>/status`）を最大120秒待つ。登録状態はLogical ID付きのregisteredとIDなしのprovisionedを許容する。失敗時にセットアップや初期化を自動実行しない。
 
 PC用flash-omk-node.shは既存H3 guardを維持し開発・復旧用に残す。復旧ではcredentialを削除して新品扱いにせず、factory/NVSの状態と保存済みcredentialを確認する。
 

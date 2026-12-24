@@ -32,7 +32,7 @@ DashboardはSEN66付きNodeと同じNative Mesh安定運用版を書き込みま
 4. 「OMK Nodeをセットアップ」を押します。
 5. USB接続と給電を維持し、「セットアップ完了」と表示されるまで待ちます。Logical IDの登録は行いません。
 
-既存Nodeの再セットアップが表示された場合は、[「OMK Nodeを更新・再設定する」](node-maintenance.md)を参照してください。失敗した場合は[「トラブルシューティング」](troubleshooting.md#nodeセットアップを診断する)で表示内容を確認します。
+設定済みの中継専用Nodeは、Logical IDがなくても[「ファームウェアを更新」](node-maintenance.md#ファームウェアを更新する)を使えます。再セットアップは設定を初期化します。失敗した場合は[「トラブルシューティング」](troubleshooting.md#nodeセットアップを診断する)で表示内容を確認します。
 
 ## 4. 設置する
 

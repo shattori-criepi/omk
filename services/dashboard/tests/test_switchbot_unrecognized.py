@@ -219,27 +219,35 @@ global.window = {setInterval(fn, delay) { intervals.push({fn, delay}); return in
 global.setInterval = global.window.setInterval; global.clearInterval = global.window.clearInterval;
 let candidate = {device_key: "switchbot:020000000040", vendor: "switchbot", model: "unknown_switchbot", sensor_type: "unknown", rssi: -50, received_at: "first", identifier_suffix: "0040", values: {}, manual_registration_models: ["presence_sensor"], unconfirmed_preview: {model: "presence_sensor", values: {motion_state: 0, battery_percent: 100, light_level: 3}}};
 let other = {device_key: "switchbot:020000000041", vendor: "switchbot", model: "unknown_switchbot", sensor_type: "unknown", rssi: -61, received_at: "other", identifier_suffix: "0041", values: {}};
-global.fetch = async (url, options = {}) => { calls.push({url, options}); if (url.endsWith("/setup/candidates")) return {ok: true, json: async () => ({scanning: true, candidates: [candidate, other]})}; return {ok: true, json: async () => ({status: "scanning", sensors: [], nodes: [], stage: "idle"})}; };
+let scanning = true;
+const extra = [{vendor: "switchbot", model: "contact_sensor", sensor_type: "contact", device_key: "switchbot:020000000042"},
+               {model: "omk_node", sensor_type: "unknown", values: {node_id: "000000000043"}}];
+global.fetch = async (url, options = {}) => { calls.push({url, options}); if (url.endsWith("/setup/candidates")) return {ok: true, json: async () => ({scanning, candidates: [candidate, other, ...extra]})}; return {ok: true, json: async () => ({status: "scanning", sensors: [], nodes: [], stage: "idle"})}; };
 vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
 (async () => {
   await start.onclick();
   assert(candidates.innerHTML.includes("未検出") && candidates.innerHTML.includes("照度レベル: <strong>3</strong>"));
   assert(candidates.innerHTML.includes("RSSI -50 dBm") && candidates.innerHTML.includes("最終受信: first"));
-  assert(candidates.innerHTML.includes("ID …0040") && candidates.innerHTML.includes("ID …0041"));
+  assert(candidates.innerHTML.includes("ID …0040") && !candidates.innerHTML.includes("ID …0041"));
+  assert(candidates.innerHTML.includes("このセンサを登録") && candidates.innerHTML.includes("Node ID: 000000000043"));
+  assert(!candidates.innerHTML.includes("未対応のSwitchBot機器"));
   assert(calls.find(call => call.url.endsWith("/setup/candidates")).options.cache === "no-store");
   const poll = intervals.find(interval => interval.delay === 5000);
   assert(poll);
   document.querySelector("#confirm-unconfirmed-model").checked = true;
   candidate = {...candidate, rssi: -44, received_at: "updated", unconfirmed_preview: {model: "presence_sensor", values: {motion_state: 1, battery_percent: 60, light_level: 11}}};
-  other = {...other, rssi: -61, received_at: "other", identifier_suffix: "0041"};
+  extra.length = 0;
   await poll.fn();
   assert(candidates.innerHTML.includes("検出") && candidates.innerHTML.includes("60%") && candidates.innerHTML.includes("照度レベル: <strong>11</strong>"));
   assert(candidates.innerHTML.includes("RSSI -44 dBm") && candidates.innerHTML.includes("最終受信: updated"));
-  assert(candidates.innerHTML.includes("ID …0040") && candidates.innerHTML.includes("ID …0041"));
+  assert(candidates.innerHTML.includes("ID …0040") && !candidates.innerHTML.includes("ID …0041"));
   assert.strictEqual(document.querySelector("#confirm-unconfirmed-model").checked, true);
   candidate = {...candidate, unconfirmed_preview: undefined, manual_registration_models: undefined};
   await poll.fn();
-  assert(!candidates.innerHTML.includes("未確認プレビュー"));
+  assert(!candidates.innerHTML.includes("<article") && candidates.innerHTML.includes("登録できる機器を探しています"));
+  scanning = false;
+  await poll.fn();
+  assert(!candidates.innerHTML.includes("<article") && candidates.innerHTML.includes("登録できる機器は見つかりませんでした"));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
     subprocess.run(["node", "-e", harness, str(script)], check=True, capture_output=True, text=True)

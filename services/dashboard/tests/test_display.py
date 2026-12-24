@@ -1990,7 +1990,7 @@ const registeredMarkup = registeredCard({device_key: "switchbot:b0e9fee87fc8", s
 const missingMarkup = registeredCard({device_key: "switchbot:b0e9fee87fc8", sensor_id: "motion-002", display_name: "玄関", location: "", vendor: "switchbot", model: "presence_sensor", sensor_type: "motion", online: false, status: "offline", latest: {received_at: "now", rssi: -42, values: {motion_state: 0}}});
 console.log(JSON.stringify({
   candidate: ["SwitchBot Presence Sensor Pro", "RSSI -42 dBm", "検出", "バッテリー: <strong>100%</strong>", "照度レベル: <strong>12</strong>", "このセンサを登録"].every(value => candidate.includes(value)),
-  unknown: ["未対応のSwitchBot機器", "この機器は現在OMKで対応していないため登録できません。", "RSSI -60 dBm", "ID …ABCD", "later"].every(value => unknownCandidate.includes(value)) && !unknownCandidate.includes("このセンサを登録") && !unknownCandidate.includes("値の仕様を確認中"),
+  unknown: unknownCandidate === "",
   registered: ["motion-002", "玄関 · SwitchBot Presence Sensor Pro", "未検出", "バッテリー</span><strong>87</strong><small>%", "照度レベル</span><strong>7</strong>", "正常"].every(value => registeredMarkup.includes(value)),
   missing: missingMarkup.includes("未検出") && !missingMarkup.includes("undefined") && !missingMarkup.includes("NaN"),
 }));
@@ -2502,16 +2502,19 @@ def test_static_files_are_available() -> None:
     assert client.get("/static/display.js").status_code == 200
 
 
-def test_usb_setup_proxy_uses_fixed_endpoint_and_returns_202(monkeypatch):
-    body = dict(device='/dev/ttyACM0', node_id='000000000001', confirm_atom_s3_lite=True)
+@pytest.mark.parametrize('endpoint', ['usb-setup', 'usb-update'])
+def test_usb_setup_proxy_uses_fixed_endpoint_and_returns_202(monkeypatch, endpoint):
+    body = dict(device='/dev/ttyACM0', node_id='000000000001')
+    if endpoint == 'usb-setup':
+        body['confirm_atom_s3_lite'] = True
     calls = []
     async def request(method, path, payload=None):
         calls.append((method, path, payload))
         return {'accepted': True} if method == 'POST' else {'stage': 'flashing_firmware'}
     monkeypatch.setattr(dashboard_main, '_system_manager_request', request)
-    assert client.post('/api/admin/setup/usb-setup', json=body).status_code == 202
+    assert client.post(f'/api/admin/setup/{endpoint}', json=body).status_code == 202
     assert client.get('/api/admin/setup/usb-setup/status').json()['stage'] == 'flashing_firmware'
-    assert calls == [('POST', '/api/nodes/usb-setup', body), ('GET', '/api/nodes/usb-setup/status', None)]
+    assert calls == [('POST', f'/api/nodes/{endpoint}', body), ('GET', '/api/nodes/usb-setup/status', None)]
 
 
 @pytest.mark.parametrize("size", ["small", "medium", "large"])

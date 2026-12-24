@@ -568,6 +568,7 @@ def test_usb_setup_job_auth_conflicts_and_polling(tmp_path, monkeypatch):
         assert entered.wait(3)
         try:
             assert client.post('/api/nodes/usb-setup', headers=headers(), json=body).status_code == 409
+            assert client.post('/api/nodes/usb-update', headers=headers(), json=body).status_code == 409
             assert client.post('/api/nodes/usb-provision', headers=headers(), json=body).status_code == 409
             assert client.get('/api/nodes/usb-candidates', headers=headers()).json()['busy'] is True
             assert client.get('/api/nodes/usb-setup/status', headers=headers()).json()['stage'] == 'flashing_firmware'
@@ -575,10 +576,30 @@ def test_usb_setup_job_auth_conflicts_and_polling(tmp_path, monkeypatch):
             release.set()
             client.app.state.usb_node_setup.worker.join(3)
         status = client.get('/api/nodes/usb-setup/status', headers=headers())
-        assert status.json() == dict(stage='failed', node_id=body['node_id'], error='setup_failed')
+        assert status.json() == dict(operation='setup', stage='failed', node_id=body['node_id'], error='setup_failed')
         assert 'secret-psk' not in status.text and '02:00' not in status.text
         assert not client.app.state.usb_node_serial_access_lock.locked()
         assert not client.app.state.usb_node_provision_operation_lock.locked()
+
+
+def test_update_api_only_runs_firmware_job_and_reports_failure(tmp_path, monkeypatch):
+    from omk_system_manager import node_setup
+    calls = []
+    def update(device, node_id, stage):
+        calls.append((device, node_id))
+        raise node_setup.ProvisioningError('mqtt_registration_timeout')
+    monkeypatch.setattr(node_setup, 'update_firmware', update)
+    monkeypatch.setattr(node_setup, 'setup', lambda *a, **kw: calls.append('unexpected setup'))
+    body = dict(device='/dev/ttyACM0', node_id='000000000001')
+    with client_for(tmp_path) as client:
+        endpoint = '/api/nodes/usb-update'
+        assert client.post(endpoint, json=body).status_code == 401
+        assert client.post(endpoint, headers=headers(), json={**body, 'confirm_reinitialize': True}).status_code == 400
+        assert client.post(endpoint, headers=headers(), json=body).status_code == 202
+        client.app.state.usb_node_setup.worker.join(3)
+        assert calls == [(body['device'], body['node_id'])]
+        status = client.get('/api/nodes/usb-setup/status', headers=headers()).json()
+        assert status == dict(operation='update', stage='failed', node_id=body['node_id'], error='mqtt_registration_timeout')
 
 
 def test_reinitialize_api_requires_explicit_typed_confirmation_and_separate_route(tmp_path, monkeypatch):

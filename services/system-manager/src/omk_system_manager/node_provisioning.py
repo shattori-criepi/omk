@@ -8,6 +8,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import select
 import subprocess
 import termios
@@ -360,8 +361,10 @@ def find_usb_node_by_id(node_id: str, timeout: float = 3) -> tuple[str, str]:
     return str(matches[0]["device"]), node_id
 
 
-def wait_for_registration_status(node_id: str, broker: str = DEFAULT_MQTT_BROKER, timeout: float = 60, *, fresh: bool = False, expected_state: str | None = None) -> None:
-    process = subprocess.Popen(["mosquitto_sub", *(["-R"] if fresh else []), "-h", broker, "-C", "1", "-W", str(int(timeout)), "-t", f"omk/node/{node_id}/registration/status"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+def _wait_for_status(node_id: str, topic: str, broker: str, timeout: float, *, fresh: bool) -> dict:
+    process = subprocess.Popen(["mosquitto_sub", *(["-R"] if fresh else []), "-h", broker, "-C", "1",
+                                "-W", str(int(timeout)), "-t", f"omk/node/{node_id}/{topic}"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     try:
         message, _ = process.communicate(timeout=timeout + 2)
     except subprocess.TimeoutExpired:
@@ -373,9 +376,29 @@ def wait_for_registration_status(node_id: str, broker: str = DEFAULT_MQTT_BROKER
         status = json.loads(message)
     except json.JSONDecodeError:
         raise ProvisioningError("mqtt_registration_timeout") from None
-    if (status.get("node_id") != node_id or status.get("registration_state") not in {"provisioned", "registered"}
-            or (expected_state is not None and status.get("registration_state") != expected_state)
+    if (not isinstance(status, dict) or status.get("node_id") != node_id
+            or status.get("registration_state") not in ("provisioned", "registered")):
+        raise ProvisioningError("mqtt_registration_timeout")
+    return status
+
+
+def wait_for_registration_status(node_id: str, broker: str = DEFAULT_MQTT_BROKER, timeout: float = 60, *, fresh: bool = False, expected_state: str | None = None) -> None:
+    status = _wait_for_status(node_id, "registration/status", broker, timeout, fresh=fresh)
+    if ((expected_state is not None and status.get("registration_state") != expected_state)
             or (expected_state == "provisioned" and status.get("logical_id") is not None)):
+        raise ProvisioningError("mqtt_registration_timeout")
+
+
+def wait_for_heartbeat(node_id: str, *, timeout: float) -> None:
+    """Native Mesh reports liveness on /status, separately from retained registration."""
+    status = _wait_for_status(node_id, "status", DEFAULT_MQTT_BROKER, timeout, fresh=True)
+    if status.get("protocol_version") != 2 or status.get("reg_err") != 0:
+        raise ProvisioningError("mqtt_registration_timeout")
+    logical_id = status.get("logical_id")
+    if status["registration_state"] == "registered":
+        if not isinstance(logical_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", logical_id):
+            raise ProvisioningError("mqtt_registration_timeout")
+    elif logical_id is not None:
         raise ProvisioningError("mqtt_registration_timeout")
 
 

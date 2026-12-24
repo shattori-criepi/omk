@@ -43,6 +43,9 @@ pytest -q
 
 `POST /api/nodes/usb-setup` (202) と `GET /api/nodes/usb-setup/status` により、AtomS3 Liteの固定prebuilt firmware書込みとWi-Fi provisioningを非同期に実行します。既存USB provision APIと同じoperation/serial locksを共有します。導入時にsetup scriptでvenvのesptool 4.11.0と実行ユーザーのdialout membershipを設定します。非root動作と既存sudoers境界は維持します。[package生成・identity guard・復旧方針](../../docs/decisions/usb-node-setup.md)を参照してください。
 
+`POST /api/nodes/usb-update`は設定済みNodeの通常更新専用です。`device`と`node_id`を受け付け、USB応答、Wi-Fi設定済み状態、Gatewayのcredentialを確認します。初回セットアップと同じ排他制御・固定package検証・機器照合を使い、Wi-Fiの再設定やPoPの置換を行いません。再起動後のUSB確認と新しいMQTT heartbeatの受信をもって完了します。共通のstatus APIでは`operation=update`で区別できます。
+
+通常更新のcredential検証は保守用CLIと同様、Gatewayの保存ファイルでNode ID、board、secretの形式、再セットアップ途中でないことを確認します。現行USBの`identify`はPoPを返しません。`verify_reinitialize`はWi-Fi未設定かつ未登録の場合に限って成功するため、設定済みNode内のPoPと保存ファイルの値の一致までは確認できません。
 
 `POST /api/nodes/usb-reinitialize`は、使用済みNodeの意図的な再セットアップ専用です。bodyは`device`・`node_id`・厳密なbooleanの`confirm_reinitialize: true`だけを受け付け、通常の`usb-setup`とは別requestとして扱います。同じoperation/serial locksとstatus endpointを共有し、Nodeの旧PoP・Wi-Fi・Logical IDを置換/クリアする確認をDashboardで表示します。通常の`usb-setup`では、既存Nodeに有効なGateway credentialがない場合や再セットアップが途中の場合は拒否し、新PoPを無条件に作りません。
 

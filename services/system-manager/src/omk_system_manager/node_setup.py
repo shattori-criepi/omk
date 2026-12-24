@@ -1,6 +1,7 @@
 """Fixed AtomS3 Lite package and identity-guarded USB setup. No root helper."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -39,17 +40,17 @@ def regular_bytes(path: Path, maximum: int) -> bytes:
         return stream.read(maximum + 1)
 
 
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate key')
+    return result
+
+
 def validate_package(package: Path = PACKAGE) -> dict[str, bytes]:
     """Return validated bytes; writes use a private snapshot, never original paths."""
     try:
-        def unique(pairs):
-            result = {}
-            for key, value in pairs:
-                if key in result:
-                    raise ValueError('duplicate key')
-                result[key] = value
-            return result
-        manifest = json.loads(regular_bytes(package / 'manifest.json', 16384), object_pairs_hook=unique)
+        manifest = json.loads(regular_bytes(package / 'manifest.json', 16384), object_pairs_hook=_unique_fields)
         if (type(manifest['schema_version']) is not int or manifest['schema_version'] != 1
                 or manifest['target'] != 'atom-s3-lite' or manifest['chip'] != 'esp32s3'
                 or not re.fullmatch('[0-9a-f]{40}', manifest['source_commit'])
@@ -125,9 +126,10 @@ def read_credential(store: Path, node_id: str) -> dict | None:
     if not os.path.lexists(path):
         return None
     try:
-        value = json.loads(regular_bytes(path, 4096))
+        value = json.loads(regular_bytes(path, 4096), object_pairs_hook=_unique_fields)
         if (not isinstance(value, dict) or value.get('node_id') != node_id or
                 value.get('board') != 'atom-s3-lite' or
+                ('setup_state' in value and value['setup_state'] != 'reinitialize_pending') or
                 not isinstance(value.get('provisioning_secret'), str) or
                 not re.fullmatch('[0-9a-fA-F]{64}', value['provisioning_secret'])):
             raise ValueError('credential')
@@ -192,7 +194,7 @@ def setup_candidates(timeout: float = 3) -> list[dict]:
             raise ProvisioningError('ambiguous_node_identity')
         seen.add(node_id)
         result.append(dict(device=canonical, node_id=node_id, kind=kind,
-                           wifi_configured=bool(identity and identity.get('wifi_configured')),
+                           wifi_configured=identity is not None and identity.get('wifi_configured') is True,
                            credential_state=credential_state(STORE, node_id)))
     return result
 
@@ -204,7 +206,7 @@ def confirm_identity(device: str, expected_mac: str, *, stay_in_bootloader: bool
         raise ProvisioningError('node_identity_changed')
 
 
-def wait_for_node(device: str, node_id: str, timeout: float = 60) -> None:
+def wait_for_node(device: str, node_id: str, timeout: float = 60) -> dict:
     deadline = time.monotonic() + timeout
     time.sleep(1)
     while time.monotonic() < deadline:
@@ -215,9 +217,68 @@ def wait_for_node(device: str, node_id: str, timeout: float = 60) -> None:
                     raise ProvisioningError('node_identity_changed')
                 if identity['protocol_version'] != 2:
                     raise ProvisioningError('unsupported_usb_protocol')
-                return
+                return identity
         time.sleep(0.5)
     raise ProvisioningError('node_reappearance_timeout')
+
+
+def _identify_selected_device(device: str, node_id: str) -> tuple[str, dict | None]:
+    device = selected_device(device)
+    if not usb.valid_node_id(node_id) or not allowed(device):
+        raise ProvisioningError('node_not_available')
+    identity = usb.identify(device)
+    if identity and identity['node_id'] != node_id:
+        raise ProvisioningError('node_identity_changed')
+    return device, identity
+
+
+def _enter_bootloader(device: str, node_id: str) -> str:
+    mac = read_mac(device, stay_in_bootloader=True)
+    if node_id_from_mac(mac) != node_id:
+        raise ProvisioningError('node_identity_changed')
+    return mac
+
+
+@contextmanager
+def _firmware_snapshot(files: dict[str, bytes]):
+    with tempfile.TemporaryDirectory(prefix='omk-node-') as temporary:
+        snapshot = Path(temporary)
+        for filename, content in files.items():
+            (snapshot / filename).write_bytes(content)
+        yield snapshot
+
+
+def _flash_and_reboot(device: str, node_id: str, mac: str, snapshot: Path, stage) -> dict:
+    stage('flashing_firmware')
+    confirm_identity(device, mac)
+    arguments = ['--chip', 'esp32s3', 'write_flash']
+    for filename, offset, _ in SEGMENTS:
+        arguments += [offset, str(snapshot / filename)]
+    esptool(device, arguments, 'firmware_write_failed')
+    stage('waiting_for_node')
+    wait_for_node(device, node_id)
+    # eFuse continuity after re-enumeration; read_mac reboots the device again.
+    confirm_identity(device, mac, stay_in_bootloader=False)
+    return wait_for_node(device, node_id)
+
+
+def update_firmware(device: str, node_id: str, stage, *, package: Path = PACKAGE,
+                    store: Path = STORE) -> None:
+    """Update a configured Node without entering factory or Wi-Fi provisioning."""
+    stage('validating_firmware')
+    files = validate_package(package)
+    stage('checking_device')
+    device, identity = _identify_selected_device(device, node_id)
+    # Recheck under the job locks, before even resetting into the bootloader.
+    if not identity or identity.get('wifi_configured') is not True or credential_state(store, node_id) != 'present':
+        raise ProvisioningError('firmware_update_unavailable')
+    with _firmware_snapshot(files) as snapshot:
+        mac = _enter_bootloader(device, node_id)
+        rebooted = _flash_and_reboot(device, node_id, mac, snapshot, stage)
+    if rebooted.get('wifi_configured') is not True:
+        raise ProvisioningError('wifi_not_configured')
+    stage('waiting_for_online')
+    usb.wait_for_heartbeat(node_id, timeout=MQTT_REGISTRATION_TIMEOUT_SECONDS)
 
 
 def setup(device: str, node_id: str, confirmed: bool, stage, *, package: Path = PACKAGE,
@@ -231,13 +292,8 @@ def setup(device: str, node_id: str, confirmed: bool, stage, *, package: Path = 
     # Fetch AP configuration before any destructive operation.
     new_wifi = usb.read_gateway_wifi() if reinitialize else None
     stage('checking_device')
-    device = selected_device(device)
-    if not usb.valid_node_id(node_id) or not allowed(device):
-        raise ProvisioningError('node_not_available')
-    identity = usb.identify(device)
-    mac = read_mac(device, stay_in_bootloader=True)
-    if node_id_from_mac(mac) != node_id or (identity and identity['node_id'] != node_id):
-        raise ProvisioningError('node_identity_changed')
+    device, identity = _identify_selected_device(device, node_id)
+    mac = _enter_bootloader(device, node_id)
     credential = store / f'{node_id}.json'
     if not reinitialize and identity:
         state = credential_state(store, node_id)
@@ -248,10 +304,7 @@ def setup(device: str, node_id: str, confirmed: bool, stage, *, package: Path = 
             raise ProvisioningError('recovery_required')
         if confirmed is not True:
             raise ProvisioningError('atom_s3_lite_confirmation_required')
-    with tempfile.TemporaryDirectory(prefix='omk-node-') as temporary:
-        snapshot = Path(temporary)
-        for filename, content in files.items():
-            (snapshot / filename).write_bytes(content)
+    with _firmware_snapshot(files) as snapshot:
         if reinitialize:
             # Explicit consent permits replacement; a partial retry never rotates again.
             state = credential_state(store, node_id)
@@ -299,17 +352,7 @@ def setup(device: str, node_id: str, confirmed: bool, stage, *, package: Path = 
                 credential.unlink()
                 raise
             esptool(device, ['--after', 'no_reset', '--chip', 'esp32s3', 'write_flash', '0xf000', str(record)], 'factory_write_failed')
-        stage('flashing_firmware')
-        confirm_identity(device, mac)
-        arguments = ['--chip', 'esp32s3', 'write_flash']
-        for filename, offset, _ in SEGMENTS:
-            arguments += [offset, str(snapshot / filename)]
-        esptool(device, arguments, 'firmware_write_failed')
-        stage('waiting_for_node')
-        wait_for_node(device, node_id)
-        # eFuse continuity after re-enumeration; read_mac reboots the device again.
-        confirm_identity(device, mac, stay_in_bootloader=False)
-        wait_for_node(device, node_id)
+        _flash_and_reboot(device, node_id, mac, snapshot, stage)
         if reinitialize:
             stage('verifying_reinitialize')
             usb.verify_reinitialize(device, saved['provisioning_secret'].lower(), expected_node_id=node_id)
@@ -336,7 +379,7 @@ class SetupController:
         self.operation_lock = operation_lock
         self.serial_lock = serial_lock
         self.lock = threading.Lock()
-        self.state = {'stage': 'idle', 'node_id': None, 'error': None}
+        self.state = {'operation': None, 'stage': 'idle', 'node_id': None, 'error': None}
         self.worker = None
 
     def status(self):
@@ -347,12 +390,12 @@ class SetupController:
         with self.lock:
             self.state['stage'] = value
 
-    def start(self, device, node_id, confirmed, *, reinitialize=False):
+    def start(self, device, node_id, confirmed=False, *, operation='setup'):
         if not self.operation_lock.acquire(blocking=False):
             return False
         with self.lock:
-            self.state = {'stage': 'validating_firmware', 'node_id': node_id, 'error': None}
-        self.worker = threading.Thread(target=self.run, args=(device, node_id, confirmed, reinitialize), daemon=True)
+            self.state = {'operation': operation, 'stage': 'validating_firmware', 'node_id': node_id, 'error': None}
+        self.worker = threading.Thread(target=self.run, args=(device, node_id, confirmed, operation), daemon=True)
         try:
             self.worker.start()
         except Exception:
@@ -361,12 +404,19 @@ class SetupController:
             raise
         return True
 
-    def run(self, device, node_id, confirmed, reinitialize=False):
+    def run(self, device, node_id, confirmed, operation='setup'):
         try:
             if not self.serial_lock.acquire(timeout=30):
                 raise ProvisioningError('serial_busy')
             try:
-                setup(device, node_id, confirmed, self.stage, **({"reinitialize": True} if reinitialize else {}))
+                if operation == 'update':
+                    update_firmware(device, node_id, self.stage)
+                elif operation == 'reinitialize':
+                    setup(device, node_id, confirmed, self.stage, reinitialize=True)
+                elif operation == 'setup':
+                    setup(device, node_id, confirmed, self.stage)
+                else:
+                    raise ProvisioningError('invalid_request')
             finally:
                 self.serial_lock.release()
             self.stage('completed')

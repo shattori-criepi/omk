@@ -34,7 +34,7 @@ Composeでは、`data/processed`と`data/latest`を読み取り専用でmountし
 
 周辺のペアリング不要BLEアドバタイズを探索し、SwitchBot等の対応センサを候補として表示します。選択した候補にOMKセンサID、表示名、設置場所を設定して登録できます。対応するセンサ種別や登録後の扱いは[BLE Sensor Manager README](../ble-sensor-manager/README.md)を参照してください。
 
-「機器管理」のOMK Nodeカードから「OMK Nodeをセットアップ」を実行できます。毎回prebuilt firmwareを書き込み、USB provisioning v2で現在のOMK AP設定を渡します。新品候補は実物確認が必要です。非同期jobの進捗は画面再読込み後も確認できます。Wi-Fi PSK、system-manager token、raw subprocess出力はブラウザへ返しません。
+「機器管理」のOMK NodeカードからGateway同梱のprebuilt firmwareを書き込めます。新品は実物を確認して「OMK Nodeをセットアップ」を実行します。設定済みのNodeは[「ファームウェアを更新」](../../docs/user/node-maintenance.md#ファームウェアを更新する)でWi-Fi設定、認証情報、Logical IDを保持できます。再セットアップは既存設定を初期化します。非同期jobの進捗は画面再読込み後も確認できます。Wi-Fi PSK、system-manager token、raw subprocess出力はブラウザへ返しません。
 
 ### Bルート設定
 

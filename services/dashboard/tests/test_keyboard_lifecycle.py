@@ -38,8 +38,11 @@ keyboard.open(input, {label: 'Logical ID', length: 48, appendAtEnd: true, onCanc
 
 def test_logical_keyboard_asset_versions():
     template = (ROOT / "app/templates/admin_sensors.html").read_text()
-    for asset in ("display.css", "software_keyboard.js", "admin.js"):
-        version = "20260918-sensor-keyboard-1" if asset == "software_keyboard.js" else "20261006-atom-confirmation-2"
+    for asset, version in {
+        "display.css": "20261006-atom-confirmation-2",
+        "software_keyboard.js": "20260918-sensor-keyboard-1",
+        "admin.js": "20261224-usb-update-1",
+    }.items():
         assert re.search(re.escape(asset) + r"'\) }}\?v=" + version + r'"', template)
 
 

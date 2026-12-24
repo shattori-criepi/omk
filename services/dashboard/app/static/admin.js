@@ -93,9 +93,12 @@ function unconfirmedRegistrationName(model) { return ["presence_sensor"].include
 function registeredCard(sensor) { const latest = sensor.latest, values = latest?.values || {}; const readings = sensor.model === "temperature_humidity_sensor" || sensor.model === "waterproof_sensor" ? [["temperature_c", "温度", "℃"], ["relative_humidity_percent", "湿度", "%"]] : sensor.model === "co2_sensor" ? [["temperature_c", "温度", "℃"], ["relative_humidity_percent", "湿度", "%"], ["co2_ppm", "CO₂濃度", "ppm"]] : sensor.model === "plug_sensor" ? [["power_w", "消費電力", "W"]] : sensor.model === "presence_sensor" ? [["battery_percent", "バッテリー", "%"], ["light_level", "照度レベル", ""]] : []; const motion = (sensor.model === "motion_sensor" || sensor.model === "presence_sensor") && values.motion_state != null ? `<p class="motion-reading motion-reading--${values.motion_state === 1 ? "detected" : "clear"}">${sensor.model === "presence_sensor" ? (values.motion_state === 1 ? "検出" : "未検出") : (values.motion_state === 1 ? "検知" : "不在")}</p>` : ""; const contact = sensor.model === "contact_sensor" && values.contact_state != null ? `<p class="motion-reading motion-reading--${values.contact_state === 1 ? "detected" : "clear"}">${values.contact_state === 1 ? "開" : "閉"}</p>` : ""; const plug = sensor.model === "plug_sensor" && values.switch_state != null ? `<p class="motion-reading motion-reading--${values.switch_state === 1 ? "detected" : "clear"}">状態 ${values.switch_state === 1 ? "ON" : "OFF"}</p>` : ""; const readingItems = readings.map(([key, label, unit]) => values[key] == null ? "" : `<p><span>${label}</span><strong>${text(values[key])}</strong><small>${unit}</small></p>`).join(""); const readingsMarkup = readingItems ? `<div class="registered-values">${readingItems}</div>` : ""; const valuesMarkup = !latest ? "<p class=\"sensor-empty\">未受信</p>" : motion || contact ? `${motion || contact}${readingsMarkup}` : readingsMarkup || "<p class=\"sensor-empty\">未対応機種</p>"; const reception = !latest ? "最終受信: 未受信" : `最終受信: ${text(latest.received_at)} · RSSI ${text(latest.rssi)} dBm`; const unrecognized = sensor.status === "unrecognized"; const state = unrecognized ? "機種・データ未確認" : sensor.online ? "正常" : sensor.status === "unreceived" ? "未受信" : "offline"; const data = encodeURIComponent(JSON.stringify(sensor)); return `<article class="sensor-card registered-card"><p class="sensor-id">${text(sensor.sensor_id)}</p><h2>${text(sensor.display_name)}</h2><p>${text(sensor.location || "場所未設定")} · ${vendorName(sensor.vendor)} ${modelName(sensor.model)}</p>${valuesMarkup}${plug}<p class="sensor-reception">${reception}</p><span class="sensor-state sensor-state--${sensor.online && !unrecognized ? "normal" : "offline"}">${state}</span><button class="edit-sensor" data-sensor="${data}">編集</button></article>`; }
 function card(item, setup = false) {
   if (item.model === "omk_node") { const values = item.values || {}; return `<article class="sensor-card"><h2>OMK Node</h2><p>RSSI ${text(item.rssi)} dBm</p><p>Node ID: ${text(values.node_id)}</p><p>Protocol: v${text(values.protocol_version)} · Capabilities: ${text((values.capabilities || []).join(", ") || "なし")}</p><p>登録は上のOMK Node一覧から行えます。</p></article>`; }
-  const unsupported = item.model === "unknown_switchbot" || item.sensor_type === "unknown", labels = {temperature_c: "温度", relative_humidity_percent: "湿度", co2_ppm: "CO₂濃度", power_w: "消費電力", motion_state: "状態", contact_state: "状態", switch_state: "状態", battery_percent: "バッテリー", light_level: "照度レベル"}, units = {temperature_c: "℃", relative_humidity_percent: "%", co2_ppm: "ppm", power_w: "W", battery_percent: "%"};
+  const unsupported = item.model === "unknown_switchbot" || item.sensor_type === "unknown";
+  const manualModel = unsupported && item.manual_registration_models?.length === 1 ? item.manual_registration_models[0] : null;
+  if (setup && unsupported && !manualModel && (item.model === "unknown_switchbot" || item.vendor === "switchbot" || item.device_key?.startsWith("switchbot:"))) return "";
+  const labels = {temperature_c: "温度", relative_humidity_percent: "湿度", co2_ppm: "CO₂濃度", power_w: "消費電力", motion_state: "状態", contact_state: "状態", switch_state: "状態", battery_percent: "バッテリー", light_level: "照度レベル"}, units = {temperature_c: "℃", relative_humidity_percent: "%", co2_ppm: "ppm", power_w: "W", battery_percent: "%"};
   const values = Object.entries(item.values || {}).map(([key, value]) => `<li>${labels[key] || key.replaceAll("_", " ")}: <strong>${key === "motion_state" ? (item.model === "presence_sensor" ? (value === 1 ? "検出" : "未検出") : (value === 1 ? "検知" : "不在")) : key === "contact_state" ? (value === 1 ? "開" : "閉") : key === "switch_state" ? (value === 1 ? "ON" : "OFF") : `${text(value)}${units[key] || ""}`}</strong></li>`).join("");
-  const changed = item.highlight === "value_changed" ? `<span class="value-changed">値が変化しました</span>` : "", preview = item.unconfirmed_preview, model = preview?.model, manualModel = unsupported && item.manual_registration_models?.length === 1 ? item.manual_registration_models[0] : null;
+  const changed = item.highlight === "value_changed" ? `<span class="value-changed">値が変化しました</span>` : "", preview = item.unconfirmed_preview, model = preview?.model;
   const previewReadings = preview ? [["motion_state", "検知状態", ""], ["battery_percent", "バッテリー", "%"], ["light_level", "照度レベル", ""], ["co2_ppm", "CO₂濃度", "ppm"], ["temperature_c", "温度", "℃"], ["relative_humidity_percent", "相対湿度", "%"]].filter(([key]) => preview.values[key] != null).map(([key, label, unit]) => `<li>${label}: <strong>${key === "motion_state" ? (preview.values[key] === 1 ? "検出" : "未検出") : `${text(preview.values[key])}${unit}`}</strong></li>`).join("") : "";
   const previewMarkup = preview && manualModel === model ? `<div class="candidate-preview"><p><strong>未確認プレビュー</strong></p><p>${unconfirmedModelName(model)}として解釈した参考値です。実機を操作し、表示値が連動することを確認してから登録してください。</p><ul>${previewReadings}</ul></div>` : "";
   const action = setup && manualModel ? `<button data-key="${item.device_key}" data-confirmed-model="${manualModel}" class="register">${unconfirmedRegistrationName(manualModel)}と確認して登録</button>` : setup && !unsupported ? `<button data-key="${item.device_key}" class="register">このセンサを登録</button>` : "";
@@ -113,12 +116,20 @@ function usbSetupControls(candidate) {
     const deviceAttribute = String(candidate.device).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     const blocked = candidate.kind === "recovery_required" || (!unconfirmed && candidate.credential_state && candidate.credential_state !== "present");
     const resetLabel = candidate.credential_state === "reinitialize_pending" ? "OMK Nodeの再セットアップを再試行" : "OMK Nodeを再セットアップ";
-    const reset = `<button class="provision-usb-node" data-device="${deviceAttribute}" data-node-id="${text(candidate.node_id)}" data-reinitialize="true" ${usbProvisioningInProgress ? "disabled" : ""}>${usbProvisioningInProgress ? "セットアップ中…" : resetLabel}</button>`;
-    if (blocked) return `<p>既存または途中状態のNodeです。通常セットアップに必要な管理情報がない、または未完了のため、明示的な再セットアップで設定をやり直せます。</p>${reset}`;
+    const target = `data-device="${deviceAttribute}" data-node-id="${text(candidate.node_id)}"`;
+    const disabled = usbProvisioningInProgress ? "disabled" : "";
+    const reset = `<button class="provision-usb-node" ${target} data-reinitialize="true" ${disabled}>${resetLabel}（設定を初期化）</button>`;
+    if (blocked) return `<p>Nodeの応答または管理情報を確認できないか、再セットアップが未完了です。設定を残す場合はUSB接続と使用中のGatewayを確認してください。</p>${reset}`;
+    const known = candidate.kind === "omk_node" && candidate.credential_state === "present";
+    if (known && candidate.wifi_configured === true) {
+        return `<p>Wi-Fi設定とLogical IDを保持して更新します。</p>
+            <button class="provision-usb-node primary" ${target} data-update="true" ${disabled}>ファームウェアを更新</button>
+            <div>${reset}</div>`;
+    }
     // Resume an interrupted initial setup without replacing its saved credential.
-    const resumeSetup = candidate.kind === "omk_node" && candidate.credential_state === "present" && candidate.wifi_configured === false;
+    const resumeSetup = known && candidate.wifi_configured === false;
     if (!unconfirmed && !resumeSetup) return reset;
-    return `${unconfirmed ? `<p>USB接続されたNode候補：ESP32-S3を検出 · OMK firmware未確認</p><h3 class="atom-confirmation-title">確認が必要です</h3><p class="atom-confirmation-hint">GatewayのUSBに接続した機器が、まだOMK Nodeとして設定していないAtomS3 Liteであることを確認してください。確認後、下のチェック欄をタップしてください。</p><label class="atom-confirmation"><input type="checkbox" class="confirm-atom" data-node-id="${text(candidate.node_id)}" ${usbProvisioningInProgress ? "disabled" : ""} aria-required="true" aria-describedby="atom-confirmation-error-${text(candidate.node_id)}"><span>未セットアップのAtomS3 Liteであることを確認しました</span></label><p id="atom-confirmation-error-${text(candidate.node_id)}" class="atom-confirmation-error" role="alert" hidden>この項目を確認してチェックしてください。</p>` : '<p>Wi-Fi設定が未完了です。保存済みの管理情報を維持してセットアップを続けます。</p>'}<p>Gatewayに配置済みのfirmwareを書き込み、Wi-Fiを設定します。</p><button class="provision-usb-node" data-device="${deviceAttribute}" data-node-id="${text(candidate.node_id)}" data-unconfirmed="${unconfirmed}" ${usbProvisioningInProgress ? "disabled" : ""}>${usbProvisioningInProgress ? "セットアップ中…" : "OMK Nodeをセットアップ"}</button>`;
+    return `${unconfirmed ? `<p>USB接続されたNode候補：ESP32-S3を検出 · OMK firmware未確認</p><h3 class="atom-confirmation-title">確認が必要です</h3><p class="atom-confirmation-hint">GatewayのUSBに接続した機器が、まだOMK Nodeとして設定していないAtomS3 Liteであることを確認してください。確認後、下のチェック欄をタップしてください。</p><label class="atom-confirmation"><input type="checkbox" class="confirm-atom" data-node-id="${text(candidate.node_id)}" ${usbProvisioningInProgress ? "disabled" : ""} aria-required="true" aria-describedby="atom-confirmation-error-${text(candidate.node_id)}"><span>未セットアップのAtomS3 Liteであることを確認しました</span></label><p id="atom-confirmation-error-${text(candidate.node_id)}" class="atom-confirmation-error" role="alert" hidden>この項目を確認してチェックしてください。</p>` : '<p>Wi-Fi設定が未完了です。保存済みの管理情報を維持してセットアップを続けます。</p>'}<p>Gatewayに配置済みのfirmwareを書き込み、Wi-Fiを設定します。</p><button class="provision-usb-node" ${target} data-unconfirmed="${unconfirmed}" ${disabled}>${usbProvisioningInProgress ? "セットアップ中…" : "OMK Nodeをセットアップ"}</button>`;
 }
 function setAtomConfirmationError(confirmation, invalid) {
     const field = confirmation.closest(".atom-confirmation");
@@ -166,14 +177,32 @@ function loadNodes() {
 function stopRegistrationPoll(message) { if (nodeRegistrationPoll) clearInterval(nodeRegistrationPoll); nodeRegistrationPoll = undefined; pendingNodeRegistration = undefined; if (message) statusLine.textContent = message; }
 async function pollRegistration() { if (!pendingNodeRegistration) return; const pending = pendingNodeRegistration, listed = await loadNodes(); const node = listed.find(item => item.node_id === pending.nodeId); if (node?.registration_state === "registered" && node.logical_id === pending.logicalId) { stopRegistrationPoll(pending.changing ? "Logical IDを変更しました。" : "Logical IDを登録しました。"); return; } if (Date.now() >= pending.deadline) stopRegistrationPoll("Logical IDの登録要求を送信しました。Nodeの状態更新を待っています。"); }
 function beginRegistrationPoll(nodeId, logicalId, changing) { if (nodeRegistrationPoll) clearInterval(nodeRegistrationPoll); pendingNodeRegistration = {nodeId, logicalId, changing, deadline: Date.now() + REGISTRATION_TIMEOUT_MS}; nodeRegistrationPoll = setInterval(pollRegistration, REGISTRATION_NODE_POLL_MS); }
-async function refreshCandidates() { if (candidateRefreshInFlight) return; candidateRefreshInFlight = true; try { const data = await api("/setup/candidates", {cache: "no-store"}); candidates.innerHTML = `<h2>未登録デバイス</h2>${data.candidates.length ? data.candidates.map((candidate) => card(candidate, true)).join("") : "<p>未登録のSwitchBotまたはOMK Node advertisementを待っています…</p>"}`; if (!data.scanning) finish("探索時間が終了しました。必要ならもう一度開始してください。"); } catch (error) { finish(error.message, true); } finally { candidateRefreshInFlight = false; } }
+async function refreshCandidates() {
+    if (candidateRefreshInFlight) return;
+    candidateRefreshInFlight = true;
+    try {
+        const data = await api("/setup/candidates", {cache: "no-store"});
+        const cards = data.candidates.map(candidate => card(candidate, true)).join("");
+        const empty = data.scanning ? "登録できる機器を探しています…" : "登録できる機器は見つかりませんでした。";
+        candidates.innerHTML = `<h2>未登録デバイス</h2>${cards || `<p>${empty}</p>`}`;
+        if (!data.scanning) finish("探索時間が終了しました。必要ならもう一度開始してください。");
+    } catch (error) { finish(error.message, true); }
+    finally { candidateRefreshInFlight = false; }
+}
 function finish(message, error = false) { clearInterval(poll); start.hidden = false; stop.hidden = true; statusLine.textContent = message; statusLine.className = `setup-status${error ? " error" : ""}`; }
 start.onclick = async () => { try { await api("/setup/scan", {method: "POST"}); start.hidden = true; stop.hidden = false; candidates.hidden = false; statusLine.textContent = "周囲の未登録SwitchBotセンサを探索中です。"; await refreshCandidates(); clearInterval(poll); poll = setInterval(refreshCandidates, CANDIDATE_POLL_MS); } catch (error) { finish(error.message, true); } };
 stop.onclick = async () => { await api("/setup/scan", {method: "DELETE"}); finish("探索を中止しました。"); };
 candidates.onclick = async (event) => { const button = event.target.closest(".register"); if (!button) return; selectedDeviceKey = button.dataset.key; confirmedModel = button.dataset.confirmedModel || null; document.querySelector("#register-device").textContent = `対象: ${selectedDeviceKey}`; registerError.hidden = true; form.reset(); const confirmation = document.querySelector("#confirm-unconfirmed-model"); confirmation.checked = false; confirmation.required = Boolean(confirmedModel); document.querySelector("#unconfirmed-model-confirmation").hidden = !confirmedModel; document.querySelector("#confirmed-model-name").textContent = confirmedModel ? unconfirmedModelName(confirmedModel) : ""; try { document.querySelector("#sensor-id").value = (await api(`/setup/suggested-sensor-id?device_key=${encodeURIComponent(selectedDeviceKey)}${confirmedModel ? "&confirmed_model=" + encodeURIComponent(confirmedModel) : ""}`)).sensor_id; } catch (error) { registerError.textContent = error.message; registerError.hidden = false; } dialog.showModal(); document.querySelector("#sensor-id").focus(); };
 async function submitNodeRegistration(nodeId, logicalId, changing) { if (pendingNodeRegistration) return; if (!validLogicalId(logicalId)) { statusLine.textContent = "Logical IDは1〜48文字の英数字、-、_で入力してください。"; statusLine.className = "setup-status error"; return; } try { await api(`/nodes/${encodeURIComponent(nodeId)}/register`, {method: "POST", body: JSON.stringify({logical_id: logicalId})}); statusLine.className = "setup-status"; statusLine.textContent = changing ? "Logical IDを変更しています…" : "Logical IDを登録しています…"; beginRegistrationPoll(nodeId, logicalId, changing); await pollRegistration(); } catch (error) { statusLine.textContent = error.message; statusLine.className = "setup-status error"; } }
 const usbSetupStages = {reinitializing_node: "Nodeの既存設定を初期化しています", verifying_reinitialize: "新しい管理情報と登録解除を確認しています", idle: "待機中", validating_firmware: "firmware package確認", checking_device: "USB機器確認", flashing_factory: "初回factory設定", flashing_firmware: "firmware書込み", waiting_for_node: "Node再起動／再認識", configuring_wifi: "Wi-Fi設定", waiting_for_registration: "OMK接続確認", completed: "セットアップ完了", failed: "セットアップ失敗"};
+const usbUpdateStages = {
+    waiting_for_online: "オンライン復帰を確認しています",
+    completed: "ファームウェア更新完了（オンライン復帰を確認しました）",
+    failed: "ファームウェア更新失敗"
+};
 const usbSetupErrors = {
+    firmware_update_unavailable: "設定済みのNodeとGatewayの管理情報を確認できないため、更新を中止しました。",
+    wifi_not_configured: "再起動後に保存済みのWi-Fi設定を確認できませんでした。",
     reinitialize_required: "管理情報がない既存Nodeです。「再セットアップ」から設定をやり直してください。",
     reinitialize_confirmation_required: "既存設定を消去する再セットアップの確認が必要です。",
     reinitialize_firmware_required: "配置済みfirmwareが再セットアップに未対応です。対応packageを配置してください。",
@@ -199,7 +228,7 @@ const usbSetupErrors = {
     busy: "Nodeが別の処理を実行中です。",
     serial_busy: "USB機器の使用待ちがタイムアウトしました。",
     mqtt_registration_timeout: "再起動後のOMK接続を確認できませんでした。GatewayとNodeの接続状態を確認してください。",
-    setup_failed: "セットアップに失敗しました。管理者に確認してください。"
+    setup_failed: "USB操作に失敗しました。接続とGatewayの状態を確認してください。"
 };
 function usbSetupErrorMessage(code) {
     return Object.hasOwn(usbSetupErrors, code) ? usbSetupErrors[code] : usbSetupErrors.setup_failed;
@@ -211,19 +240,22 @@ async function pollUsbSetup(submissionFailed = false, showTerminal = false) {
         usbProvisioningInProgress = !["idle", "completed", "failed"].includes(job.stage);
         if (submissionFailed && !usbProvisioningInProgress) {
             statusLine.className = "setup-status error";
-            statusLine.textContent = "今回のセットアップ要求の受付を確認できませんでした。接続を確認し、必要なら再実行してください。";
+            statusLine.textContent = "今回のUSB操作の受付を確認できませんでした。接続を確認し、必要なら再実行してください。";
             await loadNodes();
             return;
         }
         if (job.stage !== "idle" && (!['completed', 'failed'].includes(job.stage) || showTerminal)) {
             statusLine.className = `setup-status${job.stage === "failed" ? " error" : ""}`;
-            statusLine.textContent = `${job.node_id}: ${usbSetupStages[job.stage] || "処理中"}${job.error ? ` ${usbSetupErrorMessage(job.error)}` : ""}`;
+            const updating = job.operation === "update";
+            const stage = usbSetupStages[job.stage] || "処理中";
+            const message = updating ? usbUpdateStages[job.stage] || `ファームウェア更新中 · ${stage}` : stage;
+            statusLine.textContent = `${job.node_id}: ${message}${job.error ? ` ${usbSetupErrorMessage(job.error)}` : ""}`;
         }
         if (usbProvisioningInProgress) { renderNodes(); usbSetupPoll = setTimeout(() => pollUsbSetup(submissionFailed, true), 1000); }
         else if (job.stage !== "idle" && showTerminal) { await loadNodes(); }
     } catch (error) {
         // A network error is not proof that the host job ended. Keep polling.
-        statusLine.textContent = "setup状態を確認できません。接続回復を待っています。";
+        statusLine.textContent = "USB操作の状態を確認できません。接続回復を待っています。";
         usbSetupPoll = setTimeout(() => pollUsbSetup(submissionFailed, showTerminal), 2000);
     }
 }
@@ -231,7 +263,9 @@ async function submitUsbProvision(button) {
     if (button.disabled || usbProvisioningInProgress) return;
     const confirmation = button.closest("article").querySelector(".confirm-atom");
     const confirmed = confirmation?.checked === true;
+    const update = button.dataset.update === "true";
     const reinitialize = button.dataset.reinitialize === "true";
+    if (update && !window.confirm(`ファームウェアを更新しますか？\nNode ID: ${button.dataset.nodeId}\n\nGatewayに同梱のファームウェアを書き込みます。Wi-Fi設定、Logical ID、認証情報は保持されます。\n更新中は一時的に通信が止まります。完了までUSBケーブルを抜かないでください。`)) return;
     if (reinitialize && !window.confirm(`OMK Nodeを再セットアップしますか？\nNode ID: ${button.dataset.nodeId}\n\n接続した機器がAtomS3 Liteであることを確認してください。\n既存provisioning credentialを新しいcredentialへ置換します。\nWi-Fi設定を消去し、新Gateway用に再設定します。\nLogical IDを消去するため、Node・接続センサの設定を再度行う必要があります。\n\n途中失敗した場合は同じ「再セットアップ」操作で再試行できます。`)) return;
     if (!reinitialize && button.dataset.unconfirmed === "true" && !confirmed) {
         setAtomConfirmationError(confirmation, true);
@@ -242,15 +276,22 @@ async function submitUsbProvision(button) {
     }
     usbProvisioningInProgress = true;
     button.disabled = true;
-    button.textContent = "セットアップ中…";
+    button.textContent = update ? "更新中…" : "セットアップ中…";
     renderNodes();
     clearTimeout(usbSetupPoll);
     let submissionFailed = false;
     try {
         const body = {device: button.dataset.device, node_id: button.dataset.nodeId};
-        if (reinitialize) body.confirm_reinitialize = true;
-        else body.confirm_atom_s3_lite = confirmed;
-        await api(reinitialize ? "/setup/usb-reinitialize" : "/setup/usb-setup", {method: "POST", body: JSON.stringify(body)});
+        let path = "/setup/usb-setup";
+        if (update) {
+            path = "/setup/usb-update";
+        } else if (reinitialize) {
+            path = "/setup/usb-reinitialize";
+            body.confirm_reinitialize = true;
+        } else {
+            body.confirm_atom_s3_lite = confirmed;
+        }
+        await api(path, {method: "POST", body: JSON.stringify(body)});
     } catch (error) { submissionFailed = true; }
     await pollUsbSetup(submissionFailed, true);
 }

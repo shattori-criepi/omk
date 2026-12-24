@@ -359,11 +359,17 @@ def create_app(
     def setup_usb_node_status(request: Request) -> dict:
         return request.app.state.usb_node_setup.status()
 
+    @app.post("/api/nodes/usb-update", dependencies=[Depends(authenticated)], status_code=202)
+    def update_usb_node(request: Request, body: UsbNodeProvisionRequest) -> dict:
+        if not request.app.state.usb_node_setup.start(body.device, body.node_id, operation="update"):
+            raise HTTPException(409, detail="別のNodeを設定中です")
+        return {"accepted": True, "node_id": body.node_id}
+
     @app.post("/api/nodes/usb-reinitialize", dependencies=[Depends(authenticated)], status_code=202)
     def reinitialize_usb_node(request: Request, body: UsbNodeReinitializeRequest) -> dict:
         if body.confirm_reinitialize is not True:
             raise HTTPException(400, detail="Nodeの既存設定を消去する再セットアップの確認が必要です")
-        if not request.app.state.usb_node_setup.start(body.device, body.node_id, True, reinitialize=True):
+        if not request.app.state.usb_node_setup.start(body.device, body.node_id, True, operation="reinitialize"):
             raise HTTPException(409, detail="別のNodeを設定中です")
         return {"accepted": True, "node_id": body.node_id}
 
