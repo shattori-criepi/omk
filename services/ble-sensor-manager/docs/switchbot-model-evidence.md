@@ -18,11 +18,9 @@
    unknown。辞書・decoderの並び順で決めない。未知serviceを無視してhintへ戻らない。
 5. 選択した形式や値が不正ならpacket全体をunknown・空valuesにする。別modelを再試行しない。
 
-unknownはraw確認用candidateには表示するが、自動のID提案・登録・MQTT測定値
-publishは不可。下記の未確認候補の明示選択に限り、利用者が機種を確認した上で登録できる。rawの`classification`に`evidence`と`status`を残す。
-`invalid_payload`、`conflicting_model_hint`、`ambiguous_service`等を区別できる。
-directの登録済み一覧には矛盾・不正packetの値を渡さず、`status=unrecognized`とし、管理画面は
-「機種・データ未確認」と表示する。受信していることと正常に復号できることを区別する。
+unknownは候補APIでrawを確認できるが、自動のID提案・登録・MQTT測定値publishは不可。Dashboardは手動登録できる未確認候補だけをunknownの中から表示する。rawの`classification`に`evidence`と`status`を残す。`invalid_payload`、`conflicting_model_hint`、`ambiguous_service`等を区別できる。
+
+directの矛盾・不正packetで登録済みの有効な観測を上書きしない。有効な観測がなく未識別の場合は`status=unrecognized`とし、管理画面は「機種・データ未確認」と表示する。
 
 BLE address、manufacturer先頭6 bytes、`device_key_for()`、registered sensor IDの
 生成・対応規則は変更しない。Meter / Meter Plusの内部modelを共通にする既存設計と

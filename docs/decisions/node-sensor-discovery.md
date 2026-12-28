@@ -26,13 +26,17 @@ identityは`EXACT`、`AMBIGUOUS`（familyを含む）、`NO_MATCH`、`ERROR`（�
 2. 32 data bytes（CRC込み48 bytes）を要求する。通信失敗、各2 bytesのCRC不一致を拒否する。CRCはinit `0xFF`、polynomial `0x31`。
 3. NULまでの文字をprintable ASCIIとして検証し、空文字・NUL欠落を拒否する。NUL後のpaddingは規定しないが、全wordのCRCは必須。
 4. `SEN66`の完全一致だけexact。`SEN63C` / `SEN65` / `SEN68`はfamily/ambiguous。他文字列や`SEN66-extra`をSEN66にしない。
-5. 選択後も状態変更直前に再識別する。確認できたSEN66にのみstopを送り、1.4秒待ち、再度identityを検証してreset / startへ進む。
+5. 選択後も状態変更直前に再識別する。確認できたSEN66にのみstopを送り、1.4秒待ち、再度identityを検証してstartへ進む。
 
 ESP-IDF receive APIには実受信長の返却がないため、固定48 bytesの成功と全word CRCを要求する。未受信領域は`0xFF`で初期化し、短い応答を補完して正常扱いしない。Product Nameはmodel identityであり、個体serialを意味しない。`0xD033` Serial Numberは今回使わない。
 
-SEN66が計測を継続したままMCUだけ再起動した場合やliveness復旧でも、idle専用のresetを安全に行えるようstopを入れる。既にidleならstopが失敗する場合を許容するが、その後のidentityとresetの成功は必須。探索中のstopは行わない。
+M4ではidle専用のresetの前にstopを入れた。現行版でもMCUだけが再起動してSEN66が計測中の場合に備えてstopを送るが、通常の開始と最初の復旧ではresetしない。既にidleの場合などのstop失敗は許容し、再識別の成功を必須とする。探索中にstopは行わない。
 
-計測前にもProduct Nameを読み、別機種や不正identityならその周期の値をpublishせず、即座にconnected=falseとしてlocal handle/contextを解放する。recovery時には古い機種だと仮定したstopを送らない。60秒後の再探索でexactを得てから初期化し直す。通常readの3回連続失敗と60秒measurement liveness timeoutも同じ再探索へ進む。未接続時も60秒ごとに探索するので、relay Nodeへの後付けに対応する。
+計測前にもProduct Nameを読み、別機種や不正identityならその周期の値をpublishせず、即座にconnected=falseとしてlocal handle/contextを解放する。通常readの3回連続失敗や60秒間計測に成功しない場合も再探索へ進む。以前の機種を仮定してstopを送らず、再びexactを得てから初期化する。
+
+計測値を読み出せていても、機器内部の状態異常（`SENSOR_HEALTH_ERROR`）を3回連続で確認すると復旧へ進む。状態が正常または不明の周期を挟むと、異常の連続回数をゼロに戻す。
+
+通常は未接続時も含めて60秒ごとに再探索する。ソフト復旧に失敗した場合に限り、同じ障害に対して一度だけdevice resetを試みる。reset枠を使った後は、機器内部の状態異常だけでは復旧を繰り返さず、再探索が必要な場合は間隔を15分に延ばす。全計測項目の取得に成功し、機器状態も正常（`SENSOR_HEALTH_OK`）な周期が3回続くと、reset枠を再び有効にして通常運用へ戻す。
 
 計測待ち10秒、成功計測を基準としたliveness、Logical ID待ち、MQTT失敗時の継続、既存measurement変換・topic/payload・diagnosticsは維持する。確認とreadの間の瞬間的な交換までI2C transactionで原子的に防ぐものではない。同型機種への交換もserialで追跡しない。
 
@@ -63,7 +67,7 @@ OMRONの公式D6F-W/V資料はアナログ電圧出力の例である。D6Fシ�
 
 ## Gateway互換性と残課題
 
-SEN66 adapterは既存`mqtt_registration_set_sen66_connected()`、diagnostics、publish関数を呼ぶ。Node registration、Logical ID、`connected_sensors`の生成経路は変更しない。capabilityはfirmwareの対応能力であり、現在接続されているsensorではない。未識別endpointをconnectedとして報告しない。後付け時は識別・開始成功によるconnected statusで既存Node一覧の登録操作へつながる。
+SEN66 adapterは`node_messages_set_sen66_connected()`、diagnostics、publish関数を呼ぶ。Node registration、Logical ID、`connected_sensors`の生成経路は変更しない。capabilityはfirmwareの対応能力であり、現在接続されているsensorではない。未識別endpointをconnectedとして報告しない。後付け時は識別・開始成功によるconnected statusで既存Node一覧の登録操作へつながる。
 
 slot構造は複数endpointを持てるが、現在のNode登録は1 Logical ID、connected statusもSEN66中心である。第2production driverやmulti-sensorを有効化する前に、endpoint/modelとLogical IDのbinding、sensorごとのconnected/diagnosticsとMQTT schemaを設計する必要がある。別modelに旧SEN66 Logical IDを渡す実装を追加してはならない。今回はGateway/UI/schemaを拡張しない。
 

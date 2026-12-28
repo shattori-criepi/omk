@@ -11,13 +11,13 @@
 3. `pio run -d firmware/esp32/omk-node -e atom-s3-lite`を実行する。
 4. sourceをcommitする。
 5. リポジトリ内のclean HEADから`./scripts/build-omk-node-package.sh`を実行する。
-6. `firmware/esp32/omk-node/prebuilt/atom-s3-lite/`の3 binaryとmanifestを確認し、source commit・version・SHA-256を照合する。[ライセンス監査の更新手順](../../firmware/esp32/omk-node/LICENSE_AUDIT.md)に従い、同じbuildのapp/bootloader情報からレビュー済み`sbom.spdx.json`を再生成し、配布binary・manifest・SBOMのhashを照合する。`LICENSE_AUDIT.md`の来歴も更新し、依存やリンク対象に差があれば第三者通知と再配布義務を再確認する。
+6. `firmware/esp32/omk-node/prebuilt/atom-s3-lite/`の3 binaryとmanifestを確認し、source commit・version・SHA-256を照合する。手順5のbuild成果を残したまま、`provenance.json`のsource commit、各binaryの来歴・サイズ・hash、app記述子、ELF・map・設定・依存のhashと検証記録を更新する。実機未確認なら`field_validation.status`は`pending`とする。[ライセンス監査の更新手順](../../firmware/esp32/omk-node/LICENSE_AUDIT.md)に従い、同じbuildのapp/bootloader情報からレビュー済み`sbom.spdx.json`を再生成し、配布binary・manifest・provenance・SBOMのhashを照合する。`LICENSE_AUDIT.md`の来歴も更新し、依存やリンク対象に差があれば第三者通知と再配布義務を再確認する。
 7. 手順5で生成したバイナリを検証し、検証済みのバイナリをそのまま配布する。配布物の同一性は各バイナリのSHA-256を検証時の値と照合して確認し、packageを別commitにする。
 8. pushする。
 9. Gatewayでpullする。初回導入時は`scripts/setup-system-manager.sh`を再実行してvenv依存とdialout membershipを更新する。
 10. Dashboardから対象Nodeをセットアップする。
 
-生成scriptはGit状態取得の失敗を停止条件とし、untrackedを含むdirty treeを拒否し、build前後のHEADとclean状態を確認する。既存`.pio/`成果を再利用しないようPlatformIO cleanの後にbuildする。生成対象は3 binaryとmanifestのみで、SBOM・監査記録・第三者通知は自動更新しない。`source_commit`はbuild元の40桁SHAでありpackage commitではない。runtimeでGateway HEADとの一致は要求しない。`.pio/`やNode固有credentialは追跡しない。今回同梱したpackageのsourceはmanifestを参照する。
+生成scriptはGit状態取得の失敗を停止条件とし、untrackedを含むdirty treeを拒否し、build前後のHEADとclean状態を確認する。既存`.pio/`成果を再利用しないようPlatformIO cleanの後にbuildする。生成対象は3 binaryとmanifestのみで、`provenance.json`・SBOM・監査記録・第三者通知は自動更新しない。`source_commit`はbuild元の40桁SHAでありpackage commitではない。runtimeでGateway HEADとの一致は要求しない。`.pio/`やNode固有credentialは追跡しない。今回同梱したpackageのsourceはmanifestを参照する。
 
 ## 固定package仕様と境界
 

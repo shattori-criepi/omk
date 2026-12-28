@@ -14,15 +14,18 @@ flowchart LR
 
 ## BLEセンサの電波が届かない場合
 
-Gatewayへ直接届かないBLEセンサの近くにNodeを置き、そのNodeがセンサの電波を受信してGatewayへデータを送れます。これが「BLE中継」です。Nodeは、対象のBLEセンサの電波が届き、Gatewayとも通信できる位置に置きます。
+Gatewayへ直接届かないBLEセンサの電波をNodeで受け、Gatewayへ届けるのが「BLE中継」です。現行のNative Meshでは、**既設のSEN66 Nodeを含めて最低2台のNode**が必要です。GatewayとWi-Fiでつながる1台（Root）はBLEをスキャンしません。センサの電波を受けるのはほかのNode（非Root）です。
 
 ```mermaid
 flowchart LR
-    ble["離れた場所のBLEセンサ"] -->|BLE| node["近くのOMK Node"]
-    node -->|Wi-Fi| gw["Gateway"]
+    ble["離れた場所のBLEセンサ"] -->|BLE| receiver["非RootのNode"]
+    receiver -->|Mesh| root["RootのNode"]
+    root -->|Wi-Fi| gw["Gateway"]
 ```
 
-BLEセンサの初回登録はGatewayの近くで行います。Node経由でのみ受信している未登録センサは探索候補に表示されないためです。登録後に設置場所へ戻して中継を利用します。
+Rootは自動で選ばれるため、2台あってもセンサの近くのNodeがRootになると、もう1台に電波が届かなければ中継できません。非RootのNode 1台が同時に追跡できるSwitchBot機器は16台までです。
+
+初回登録はGatewayの近くで行い、設置場所へ戻してから「機器管理」でセンサの「最終受信」が更新されるか確認します。中継でしか受信できない未登録センサは探索候補に表示されません。
 
 ## 離れたNodeの通信が届かない場合
 
@@ -34,13 +37,13 @@ flowchart LR
     middle -->|Wi-Fi| gw["Gateway"]
 ```
 
-BLE中継は「BLEセンサの電波をNodeが受ける機能」、Mesh中継は「Nodeからのデータを別のNode経由でGatewayへ運ぶ機能」で、別の機能です。同じNodeで両方を使えます。例えば、Nodeが受信したBLEデータを、さらに別のNode経由でGatewayへ届けることもできます。
+BLE中継とMesh中継は併用できます。非RootのNodeは、BLEセンサの電波を受けながら、別のNodeから届いたデータも中継できます。
 
 図は通信経路の例です。実際のNode間通信にはESP-WIFI-MESHを使い、配置や電波の状態に応じて経路が選ばれます。すべてのNode同士が直接つながる必要はありません。
 
 ## SEN66 Nodeと中継専用Nodeを選ぶ
 
-SEN66 Node自身も、SEN66を計測しながらBLE中継やMesh中継を行い、通信経路の一部になれます。既に設置したSEN66 Nodeで届くなら、専用のNodeを増やす必要はありません。
+SEN66 Nodeも計測しながらMeshに参加し、非RootならBLE中継もできます。既に設置したSEN66 Nodeで届くなら、専用のNodeを増やす必要はありません。
 
 その場所でSEN66を計測する必要がなく、通信範囲を広げたい場合は、センサを接続しない「中継専用Node」を置きます。どちらのNodeも設置場所でUSB電源から常時給電するため、電源を確保できる場所を選びます。壁や階、金属によって電波の届き方が変わるので、設置後に通信を確認して位置を調整します。
 

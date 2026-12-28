@@ -24,7 +24,7 @@ services/data-transformer/.venv/bin/python scripts/verify_parquet.py
 
 `services/data-transformer`から実行する場合は、`.venv/bin/python ../../scripts/verify_parquet.py`です。
 
-対象は`sen66`、`broute_power`、`broute_cumulative_energy`、`broute_interval_energy`です。全日付パーティションを自動で横断し、基本情報、パーティション別件数、NULL・時間別集計、SEN66受信間隔、30分値と積算差分の照合、SEN66と瞬時電力のASOF結合を表示します。Parquetや外部DBファイルを変更しません。別の出力先を確認する場合は`--data-root /path/to/processed`を指定できます。
+対象は`sen66`、`broute_power`、`broute_cumulative_energy`、`broute_interval_energy`の4種類すべてです。1種類でもParquetがないと入力検証で終了コード1を返し、集計には進みません。SEN66だけを運用する環境ではこの一括検証を利用できません。全日付パーティションを自動で横断し、基本情報、パーティション別件数、NULL・時間別集計、SEN66受信間隔、30分値と積算差分の照合、SEN66と瞬時電力のASOF結合を表示します。Parquetや外部DBファイルを変更しません。別の出力先を確認する場合は`--data-root /path/to/processed`を指定できます。
 
 ## 変換対象と出力
 

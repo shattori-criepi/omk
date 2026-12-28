@@ -7,9 +7,12 @@
 ```text
 センサ / Bルート / パワコン / BLE / ESP32 Node
                      ↓ MQTT
-Mosquitto → sensor-collector → JSONL → data-transformer → Parquet → Dashboard
-                                                        └→ data-exporter → CSV/ZIP → USB
-     └── harvest-uploader → 1分集約 → SORACOM Harvest
+Mosquitto
+ ├─ sensor-collector ┬─ latest store → Dashboard（瞬時値）
+ │                  └─ JSONL → data-transformer → Parquet
+ │                                                ├─ Dashboard（日計）
+ │                                                └─ data-exporter → CSV/ZIP → USB
+ └─ harvest-uploader → 1分集約 → SORACOM Harvest
 ```
 
 Gatewayの正式な動作確認対象はRaspberry Pi 4（64-bit Raspberry Pi OS）です。Docker ComposeにはMosquitto、sensor-collector、Dashboard、harvest-uploaderを置き、OS権限や物理デバイスに強く依存するものはhost systemdで動作します。
@@ -40,13 +43,13 @@ system-managerはDashboardの`host.docker.internal`経由の要求をBearer toke
 
 ## Node、ESP-WIFI-MESH、BLE
 
-共通ESP32 NodeはUSB Serial/JTAG Provisioning、ESP-WIFI-MESH、Wi-Fi/IP/MQTT、SEN66などのI2Cセンサ、BLE relayを同時に扱います。SEN66が未接続でもBLE relayとして利用でき、SEN66とBLE relayを接続したNodeも同じfirmwareで動作します。production対象はAtomS3 Liteです。初回登録に物理ボタン操作は必要ありません。
+共通ESP32 NodeはUSB Serial/JTAG Provisioning、ESP-WIFI-MESH、Wi-Fi/IP/MQTT、SEN66などのI2Cセンサ、BLE relayを同時に扱います。非RootはSEN66の有無にかかわらずBLEを受信でき、Rootは自機のBLEスキャンを停止します。production対象はAtomS3 Liteです。初回登録に物理ボタン操作は必要ありません。
 
-mainのAtomS3 Liteは、保存済みGateway SSID/PSKからNative ESP-WIFI-MESHを形成します。SDKがRootと親を選び、子Nodeが送るSEN66・BLEメッセージをRootまで中継します。RootはGateway APでIPを取得し、子からのデータと自機の計測を `192.168.50.1:1883` にpublishします。GatewayのBLE Sensor Managerは登録済みNodeのSEN66を公開トピックに転送します。
+AtomS3 Liteの現行配布版は、保存済みGateway SSID/PSKからNative ESP-WIFI-MESHを形成します。SDKがRootと親を選び、子Nodeが送るSEN66・BLEメッセージをRootまで中継します。RootはGateway APでIPを取得し、子からのデータと自機の計測を `192.168.50.1:1883` にpublishします。GatewayのBLE Sensor Managerは登録済みNodeのSEN66を公開トピックに転送します。
 
 SwitchBot BLE sensorはGateway direct BLEを主系とし、ESP32 Node raw relayをfallbackにします。非RootのNodeはactive scanでADVとScan Responseを取得してGateway decoderへ渡し、directが30秒以上途絶した場合だけrelayのデータを通常のsensor topicへpublishします。direct復帰時は同値でも最初のdirectから戻ります。BLEアドバタイズ単位の厳密dedupより、1分集約用途の経路冗長化を優先します。詳細な入力topicと選択理由は[データ経路とMQTT](data-and-mqtt.md)および[decision](../decisions/ble-direct-relay-route-selection.md)を参照してください。
 
-役割別の通信、旧prebuiltとの互換性、復旧条件と実機観測は[ESP-WIFI-MESH Node networking decision](../decisions/esp-wifi-mesh-node-networking.md)に記載しています。
+役割別の通信、旧Mesh方式の配布版との互換性、復旧条件と実機観測は[ESP-WIFI-MESH Node networking decision](../decisions/esp-wifi-mesh-node-networking.md)に記載しています。
 
 ## 保存・表示・送信
 

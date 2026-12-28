@@ -13,12 +13,12 @@ cd services/dashboard
 python3.12 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
-OMK_PROCESSED_DATA_ROOT=../../data/processed OMK_LATEST_DATA_ROOT=../../data/latest uvicorn app.main:app --host 0.0.0.0 --port 8000
+OMK_PROCESSED_DATA_ROOT=../../data/processed OMK_LATEST_DATA_ROOT=../../data/latest uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 ## Docker Composeでの起動
 
-リポジトリルートで実行します。
+標準Gatewayでは`scripts/setup-system-manager.sh`が`/etc/omk/dashboard-system-manager.env`を準備します。このファイルが必要なため、準備後にリポジトリルートで実行します。
 
 ```bash
 docker compose up --build dashboard
@@ -64,13 +64,19 @@ Dashboardバックエンドは、`host.docker.internal:8788`のsystem-managerへ
 
 ## Raspberry Pi Chromiumキオスク
 
-DashboardサーバーはDocker Compose、表示用Chromiumは別のuser systemdサービスです。GUI自動ログイン済みのWaylandセッションで、リポジトリルートから次を実行します。
+DashboardサーバーはDocker Compose、表示用Chromiumは別のuser systemdサービスです。単独でkioskを導入する場合は、インターネット接続中にリポジトリルートで次を実行し、Chromium、`wtype`、`kanshi`を準備します。
+
+```bash
+./scripts/setup-dashboard-kiosk.sh --prepare
+```
+
+準備だけでは表示は始まりません。Dashboardサーバーの起動後、GUI自動ログイン済みのWaylandセッションで次を実行します。
 
 ```bash
 ./scripts/setup-dashboard-kiosk.sh
 ```
 
-このサービスはDashboardのhealth応答を待ってからChromiumを起動し、Chromium終了時は5秒後に自動再起動します。セットアップは`wtype`を確認・導入し、labwcの`HideCursor`/`WarpCursor`キーバインドを既存のタッチ設定を残して`~/.config/labwc/rc.xml`へ追加します。詳細は[Gatewayの保守](../../docs/user/gateway-maintenance.md)を参照してください。
+このサービスはDashboardのhealth応答を待ってからChromiumを起動し、Chromium終了時は5秒後に自動再起動します。セットアップは準備済みのコマンドを確認し、labwcの`HideCursor`/`WarpCursor`キーバインドを既存のタッチ設定を残して`~/.config/labwc/rc.xml`へ追加します。詳細は[Gatewayの保守](../../docs/user/gateway-maintenance.md)を参照してください。
 
 ## URL
 
@@ -86,9 +92,9 @@ Raspberry Pi自身では上記の`localhost`を使用します。OMK APに接続
 
 ## データ
 
-`OMK_LATEST_DATA_ROOT`（既定: `data/latest`）はcollectorが原子的に置換する瞬時値JSON、Display Item catalog（`catalog.json`）、各item（`items/<stable-item-id>.json`）のルートです。通常の現行表示では、catalogから検出したDisplay ItemをDisplay Blockへまとめて表示します。`OMK_PROCESSED_DATA_ROOT`は日計電力量用の処理済みParquetのルートです。住宅用PV・蓄電池・PCS profileの`power-flow`が10分を超えて古い場合、画面はBルート電力へフォールバックします。
+`OMK_LATEST_DATA_ROOT`（既定: `data/latest`）はcollectorが原子的に置換する瞬時値JSON、Display Item catalog（`catalog.json`）、各item（`items/<stable-item-id>.json`）のルートです。通常の現行表示では、catalogから検出したDisplay ItemをDisplay Blockへまとめて表示します。`OMK_PROCESSED_DATA_ROOT`は日計電力量用の処理済みParquetのルートです。住宅用PV・蓄電池・PCSの`power-flow`を表示するには「カスタム」で項目を選びます。10分を超えて古くなっても、選択した項目がBルート電力へ自動で切り替わることはありません。
 
-generic catalogまたは表示設定が利用できない場合は、互換の固定表示へフォールバックします。この表示は`broute_power.json`、`sen66.json`、`ichijo_power_flow.json`を使いますが、通常の現行表示を置き換えるものではありません。
+Bルート電力への自動切替は、`broute_power.json`、`sen66.json`、`ichijo_power_flow.json`を使う旧固定表示（`get_display_view_model`）の処理です。`/display`と`/api/display`では、catalogが空でも日計の派生項目が候補に入るため、通常はDisplay Blockを使います。
 
 データセットまたは値がない場合も画面は表示され、数値は`--`、電力状態は「データなし」、鮮度は`unavailable`になります。日計電力量も該当データがない場合は`--`で、実測ゼロと区別します。日計は`broute_interval_energy`の`end_at`がJST当日となる買電量・売電量の合計です。transformerが生成済みのParquetだけを読むため、latestの瞬時値とは更新時期が異なります。
 
@@ -116,18 +122,16 @@ Raspberry Pi実機で、BルートID/PASS設定、正常接続、未検出時の
 
 ## テスト
 
+Python 3.12の仮想環境に加え、キーボードや機器管理画面のテストにはNode.jsの`node`コマンドが必要です。配布用DashboardイメージにはNode.jsが含まれないため、両方を用意した開発環境でリポジトリルートから実行します。
+
 ```bash
 cd services/dashboard
-pytest -q
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+node --version
+python -m pytest -q
 ```
-
-Docker Composeを使う場合:
-
-```bash
-docker compose run --rm dashboard pytest -q
-```
-
-イメージは`PYTHONPATH=/app`を設定しているため、このコマンドはコンテナ内の`/app/tests`から`app` packageを一貫してimportします。
 
 Composeの認証情報mount契約はリポジトリ全体を対象とするため、Dashboard image内のpytestには含めません。リポジトリルートで次を実行します。
 

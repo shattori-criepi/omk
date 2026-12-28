@@ -5,7 +5,8 @@
 ## この手順の前に
 
 - Gatewayのセットアップを済ませ、OMK APとTouch Display 2のDashboardを使える状態にします。
-- 通信確認に使うBLEセンサは、[「BLEセンサを追加する」](ble-sensor-setup.md)に従って登録を済ませます。SEN66 Nodeを使って確認する場合は、そのNodeの設定・登録を済ませます。
+- 増設時はGatewayを先に更新し、続いて[既設Nodeを更新](node-maintenance.md#ファームウェアを更新する)します。Native Mesh版同士でも版が異なるとBLE中継が止まる場合があるため、SEN66付き・中継専用を含むすべてのNodeを同じファームウェア版に揃えてください。
+- BLE中継には、既設のSEN66 Nodeも含めてRootと非Rootの最低2台が必要です。対象のセンサは[Gatewayの近くで登録](ble-sensor-setup.md)します。Mesh中継の確認に使うSEN66 Nodeは設定・登録を済ませます。
 
 ## 1. AtomS3 Liteを準備する
 
@@ -24,7 +25,7 @@ AtomS3 Liteをデータ通信対応のUSBケーブルでGatewayへ接続しま�
 
 ## 3. Dashboardからセットアップする
 
-DashboardはSEN66付きNodeと同じNative Mesh安定運用版を書き込みます。旧Mesh版のNodeとはメッシュを形成できないため、既設Nodeの版も確認してください。
+DashboardはSEN66付きNodeと同じNative Mesh配布版を書き込みます。旧Mesh版のNodeとはメッシュを形成できません。
 
 1. Touch Display 2のDashboardで「管理メニュー → 機器管理」を開きます。
 2. 「接続: USB接続」のカードに「USB接続されたNode候補」と「OMK Nodeをセットアップ」が表示されることを確認します。
@@ -42,7 +43,7 @@ DashboardはSEN66付きNodeと同じNative Mesh安定運用版を書き込みま
 ## 5. 通信を確認する
 
 1. Dashboardの「機器管理」で、設置したNodeの「接続」が「オンライン」になることを確認します。「Wi-Fi設定済み」「接続センサ: 未検出」の表示で使えます。
-2. 対象のBLEセンサを使う場合は、そのセンサの「最終受信」が更新されることを確認します。離れたSEN66 Nodeを使う場合は、そのNodeが「オンライン」になり、計測値が更新されることを確認します。
-3. 更新が続かない場合は、設置したNodeをGatewayや対象機器に近づけ、位置を調整して再確認します。
+2. BLE中継を確認する場合は、Gatewayへ直接電波が届かない設置場所で、登録済みセンサの「最終受信」が更新されることを確認します。離れたSEN66 Nodeを使う場合は、そのNodeが「オンライン」になり、計測値が更新されることを確認します。
+3. Nodeがオンラインでも、RootはBLEを受信しません。Rootは自動で選ばれるため、BLEセンサの受信が続かない場合は、複数のNodeにセンサの電波が届くよう配置を調整します。離れたNodeがオンラインにならない場合は、中継用のNodeをGatewayとそのNodeの間に移して再確認します。
 
 設置後も対象の計測値や受信時刻が更新されれば、作業完了です。

@@ -9,13 +9,13 @@
 OMKでは、BLEセンサを次の二つの経路で受信できる。
 
 1. Gateway Raspberry PiがBlueZで直接BLEアドバタイズを受信する経路
-2. ESP32 NodeがBLEアドバタイズを受信し、Wi-Fi/MQTTでGatewayへrelayする経路
+2. 非RootのNodeがBLEアドバタイズを受信し、Mesh経由でRootへ渡し、RootがMQTTでGatewayへ送る経路（[現行配布版の役割分担](esp-wifi-mesh-node-networking.md)）
 
 これはBLE到達範囲の拡大と通信冗長化に有効である。一方、同じ物理センサを両方が受信すると、同じ測定値がJSONL一次保存とHarvestの1分集約へ二重に入る。特にHarvestでは、二つの経路をそのまま平均に加えると値の重み付けが変わり、データの信頼性を損なう。
 
 ## 決定
 
-BLEアドバタイズ単位で「同じBLE受信データか」を厳密に照合しない。OMKでは10秒値をBLE受信ごとに完全に保存することより、最終的な1分集約値を安定させることを優先する。そのため、測定値の同一性ではなく、deviceごとに現在採用する受信経路を選択する。
+BLEアドバタイズ単位で「同じBLE受信データか」を厳密に照合しない。OMKではすべてのBLE受信データを保存することより、最終的な1分集約値を安定させることを優先する。そのため、測定値の同一性ではなく、deviceごとに現在採用する受信経路を選択する。
 
 - Gateway direct BLEを主系とする。
 - ESP32 Node relayをfallbackとする。
@@ -26,11 +26,11 @@ BLEアドバタイズ単位で「同じBLE受信データか」を厳密に照�
 - freshness判定はwall clockではなくmonotonic時刻で行う。
 - 状態はdeviceごとに独立させる。
 
-SwitchBot等は通常およそ10秒周期で受信できるため、30秒は1〜2回程度BLEアドバタイズを受信できなくてもrelayへ切り替えず、約3周期のdirect未受信でfallbackとする値である。30秒ちょうどはrelayを採用する境界とする。
+採用時は約10秒ごとに受信する機器を想定し、1〜2回の受信漏れで経路が切り替わらないよう30秒を選んだ。実際のアドバタイズ間隔は機器や状態によって異なる。
 
 ## Gatewayでのsensor特定とrelay入力
 
-開発版のNative Mesh Nodeは、SwitchBot company ID 0x0969の先頭6バイト、取得できない場合はBDAでGatewayの有効登録一覧と照合する。照合後に最大16台を追跡し、同一BDAのmanufacturerとfd3d service断片を2秒以内で結合する。異なるBDAと物理IDの対応はmanufacturerで確認できた間だけ使う。機種の復号と論理IDへの対応付けはGatewayが担当する。
+現行配布版の非Root Nodeは、SwitchBotのmanufacturer data（company ID 0x0969）の先頭6バイト、取得できない場合はBDAでGatewayの有効登録一覧と照合する。照合後に最大16台を追跡し、同一BDAのmanufacturerとfd3d service断片を2秒以内で結合する。異なるBDAと物理IDの対応はmanufacturerで確認できた間だけ使う。機種の復号と論理IDへの対応付けはGatewayが担当する。
 
 ```text
 switchbot:<12桁lowercase hex>
@@ -48,22 +48,30 @@ NodeからGatewayへの入力は、通常のsensor topicではなく次の内部
 omk-relay/<relay_node_id>/ble/raw
 ```
 
-開発版はNative v2共通封筒と `relay_node_id` に `batch_v: 1` と `rows` を加える。各行は `[BDA, RSSI, age_ms, manufacturer_hex, service_hex]`。欠けたデータは空文字列とする。各Nodeは10秒ごとに最大1,024バイトの1パケットへ状態変化、同一状態の定期観測（60秒）、環境・電力の代表観測の順で収める。広告のない窓は送信しない。Gatewayは単発v1/v2にも対応する。以下は単発v1の例である。
+現行配布版はNative v2の共通フィールドと`relay_node_id`に`batch_v: 1`と`rows`を加える。各行は`[BDA, RSSI, age_ms, manufacturer_hex, service_hex]`。欠けたデータは空文字列とする。`age_ms`はNodeでの観測からバッチ作成までの経過ミリ秒で、30秒を超える観測は送らない。
+
+接続と有効登録一覧の同期が済んだ非Rootは、10秒ごとに最大1,024バイトの1パケットを組み立てる。人感・在不在・開閉と判定できた観測は状態変化を優先し、同一機器でも窓内の変化を最大2件と、必要に応じて最後の状態を収める。変化がない場合は前回の状態報告から60秒以上経過した観測を対象とする。次に環境・電力などの代表観測を収める。送る観測がなければ送信しない。容量を超えた変化や窓内のすべての観測の配送は保証しない。
+
+以下は現行配布版の温湿度計の例である。Gatewayは旧版の単発v1/v2にも対応する。
 
 ```json
 {
-  "protocol_version": 1,
+  "protocol_version": 2,
+  "node_id": "112233445566",
+  "boot_id": "0123456789abcdef",
+  "seq": 1,
+  "revision": 0,
   "relay_node_id": "112233445566",
-  "ble_address": "020000000001",
-  "rssi": -45,
-  "manufacturer_data": [{"company_id": 2409, "data": "..."}],
-  "service_data": [{"uuid": "0000fd3d-0000-1000-8000-00805f9b34fb", "data": "..."}]
+  "batch_v": 1,
+  "rows": [["020000000001", -45, 9000, "0200000000013903069838", "540064069838"]]
 }
 ```
 
 `omk-relay/...`は`sensor-collector`と`harvest-uploader`が購読する`omk/#`の外に置く。したがって、Gatewayでsensorを特定する前のrelay入力はJSONL保存・Harvest集約へ入らない。
 
-GatewayのBLE Sensor Managerは既存registryで`device_key`に対応するsensorを特定する。登録済みかつenabledなenvironment、motion、contact、power sensorを、それぞれの通常topicへ再publishする。次は`switchbot:020000000001`を`th-001`へ対応付けるenvironmentの例である。単発rawの `measured_at` はGateway受信時刻、バッチではその時刻から各行の `age_ms` を引いた近似値となる。鮮度判定は受信時刻を使う。Motion・Contact（Presenceを含む）は、中継Nodeに関係なく、直前に採用した観測より推定観測時刻が古い状態を破棄する。
+GatewayのBLE Sensor Managerは既存registryで`device_key`に対応するsensorを特定する。登録済みかつenabledなenvironment、motion、contact、power sensorを、それぞれの通常topicへ再publishする。バッチ内では`age_ms`の大きい順に処理する。人感・在不在・開閉では、中継Nodeに関係なく直前に採用した中継観測より推定観測時刻が古い状態を破棄する。directの優先判定と機器の鮮度判定には受信時刻を使う。[通常トピックへの配信と保存・集約](../developer/data-and-mqtt.md#bleセンサ)を参照。
+
+上のバッチを2026年12月1日12時00分05秒（JST）に受信し、`switchbot:020000000001`を`th-001`に対応付けた例を示す。`age_ms`が9,000なので、推定観測時刻は9秒前の11時59分56秒（JST）となる。現行のバッチ中継では、同じ時刻を02時59分56秒（UTC）として`measured_at`に出力する。
 
 ```text
 omk/th-001/environment
@@ -72,10 +80,11 @@ omk/th-001/environment
 ```json
 {
   "device_id": "th-001",
-  "measured_at": "...",
+  "measured_at": "2026-12-01T02:59:56.000+00:00",
   "quality": "normal",
-  "temperature_c": 24.4,
-  "relative_humidity_percent": 48,
+  "temperature_c": 24.6,
+  "relative_humidity_percent": 56,
+  "battery_percent": 100,
   "source": "relay",
   "relay_node_id": "112233445566"
 }
@@ -115,8 +124,6 @@ Presence Sensor Proでは、Node relayがmanufacturer dataとfd3d service data�
 Node relayには次の現時点の制約がある。
 
 - Meter / Meter Plus、Meter Pro CO2、防水温湿度計、人感、Presence Sensor Pro、開閉、Plug MiniをGateway decoderと同じ経路で扱う。
-- raw relayはdeviceごとに原則最短10秒に制限する。active scanでADVとScan Responseが結合してmanufacturer dataまたはservice dataが追加される場合だけ、10秒内に1回の完全化更新を許可する。
-- rate-limit状態はメモリ上だけに保持する。
-- 同時追跡は固定16台までである。
+- 非Rootの追跡枠と送信容量には上限がある。登録一覧の上限と同期条件は[ファームウェアのBLE中継と再接続](../../firmware/esp32/omk-node/README.md#ble中継と再接続)を参照。
 
 長期運用では、SEN66の欠測、relay経由の異常、`parent_disconnect_count`、`mqtt_disconnect_count`、Mesh parent変更、root交代、意図しない再起動、heapの継続的低下を確認する。

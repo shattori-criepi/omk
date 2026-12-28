@@ -25,7 +25,7 @@ Dashboardは`host.docker.internal:8788`へHTTPで接続し、Bearer tokenはDash
 - `POST /api/system/shutdown` は、OMKホストをシャットダウンします。
 - `GET /api/access-point/status` は、NetworkManagerの`omk-ap`プロファイルからSSIDと設定状態だけを返します。
 - `GET /api/access-point/credentials` は、NetworkManagerから都度読んだSSID/PSKを認証済みDashboardバックエンドだけへ返します。PSKは保存・ログ出力せず、sudoersも固定の`nmcli --show-secrets ... omk-ap`コマンドだけを許可します。
-- `GET /api/nodes/usb-candidates` と `POST /api/nodes/usb-provision` は、接続済みのOMK Nodeを`identify`で確認してから固定の`omk-ap`設定を送信し、MQTT registrationまで確認します。APIは任意のコマンド、profile、brokerを受け取らず、POSTされたdevice/node IDを再探索で照合し、操作用に開いた同じserial接続で再identifyしてから送信します。USB protocol v2の`expected_node_id`をfirmwareが保存前に検証します。異なる物理portから同じNode IDが返る場合は候補探索も操作も拒否します。旧firmwareへのfallbackはありません。PSKはresponse・ログへ返しません。
+- `GET /api/nodes/usb-candidates`は[USBセットアップ](#usb-node-setup)の候補を返します。互換APIの`POST /api/nodes/usb-provision`は、接続済みのOMK Nodeを`identify`で確認してから固定の`omk-ap`設定を送信し、MQTT registrationまで確認します。APIは任意のコマンド、profile、brokerを受け取らず、POSTされたdevice/node IDを再探索で照合し、操作用に開いた同じserial接続で再identifyしてから送信します。USB protocol v2の`expected_node_id`をfirmwareが保存前に検証します。異なる物理portから同じNode IDが返る場合は候補探索も操作も拒否します。旧firmwareへのfallbackはありません。PSKはresponse・ログへ返しません。
 - `GET /api/export/usb/status`はUSBと書き出し処理の状態および不透明なidentity tokenを返し、`POST /api/export/usb`はそのtokenを要求して固定の`omk-export-usb`コマンドで書き出しを開始します。確認後にUSBが交換された場合は拒否します。CSV/ZIP生成とmount権限の詳細は[data-exporter README](../data-exporter/README.md)を参照してください。
 
 `status.json`は`starting`、`adapter_missing`、`adapter_initializing`、`scanning`、`authenticating`、`connected`、`scan_error`、`authentication_error`、`connection_error`、`retry_wait`、`status_unavailable`、`stopped`をDashboardへ中継します。ID、パスワード、内部例外全文は状態ファイル・API・ログへ出力しません。
@@ -49,7 +49,7 @@ pytest -q
 
 `POST /api/nodes/usb-reinitialize`は、使用済みNodeの意図的な再セットアップ専用です。bodyは`device`・`node_id`・厳密なbooleanの`confirm_reinitialize: true`だけを受け付け、通常の`usb-setup`とは別requestとして扱います。同じoperation/serial locksとstatus endpointを共有し、Nodeの旧PoP・Wi-Fi・Logical IDを置換/クリアする確認をDashboardで表示します。通常の`usb-setup`では、既存Nodeに有効なGateway credentialがない場合や再セットアップが途中の場合は拒否し、新PoPを無条件に作りません。
 
-USB候補は既存OMK firmware応答の有無（`kind`）に加え、`credential_state`を`missing`・`present`・`invalid`・`reinitialize_pending`で返します。未使用であることはUSB identityだけでは証明できないため、初回のAtomS3 Lite実物確認は維持します。応答しない使用済み/途中状態でも、明示的な再セットアップへ進めます。
+USB候補は既存OMK firmware応答の有無（`kind`）に加え、`credential_state`を`missing`・`present`・`invalid`・`reinitialize_pending`で返します。未使用であることはUSB identityだけでは証明できないため、初回のAtomS3 Lite実物確認は維持します。USB識別応答がなくてもMACからNode IDを取得でき、Gatewayに管理ファイルが残っていれば再セットアップを提示できます。MACからNode IDを取得できても応答も管理ファイルもない場合は`unconfirmed_esp32s3`となり、Dashboardは初回用の確認欄だけを提示します。使用済みNodeを未使用として扱わないでください。
 
 再セットアップは固定packageを検証し、現在のAP credentialを取得してから、Gatewayへの新credentialのatomic保存、専用`OMKR` record書込み、firmware書込み、同じNodeの再認識、USBによるPoP/未登録状態の検証、通常USB Wi-Fi provisioning、新しい`provisioned` MQTT status確認の順に進めます。Node IDは各書込み境界とUSB操作で照合します。Gateway credentialの`setup_state=reinitialize_pending`は成功時だけ解除し、失敗時は同じ新PoPで再試行します。古いPoPのバックアップは不要です。
 

@@ -12,11 +12,18 @@ SSID・パスワードの入力の代わりに、端末が対応していれば�
 
 ディスプレイなしで構築する場合は、`setup-omk-gateway.sh`に`--no-kiosk`を追加します。別のディスプレイを使う場合も、標準kioskはTouch Display 2（DSI-1）の回転・タッチ設定を含むため、そのままの適合を前提にせず、表示環境を個別に調整してください。
 
-画面からAP接続情報を見られない構成では、セットアップ中の`Show the OMK AP password now?`に`y`と答えてSSIDとパスワードを控え、AP切り替え後の接続先を準備します。PCをOMK APへ接続したら、`ssh omkdev@192.168.50.1`でGatewayを操作できます。AP接続情報は第三者へ共有しないでください。
+画面からAP接続情報を見られない場合は、AP切り替え前にSSIDとパスワードを控えます。既存Wi-Fi（`wlan0`）経由のSSH接続では、セットアップ中の`Show the OMK AP password now?`に`y`と答えます。有線LAN経由や本体の端末ではこの質問が出ません。代わりに、`Activate omk-ap now?`が表示されたら、切り替え前にGatewayの別の端末画面で次を実行します。
+
+```bash
+nmcli -g 802-11-wireless.ssid connection show omk-ap
+sudo nmcli --show-secrets -g 802-11-wireless-security.psk connection show omk-ap
+```
+
+PCをOMK APへ接続したら、`ssh omkdev@192.168.50.1`でGatewayを操作できます。AP接続情報は第三者へ共有しないでください。
 
 ## Onyxなし・有線LANで外部通信する
 
-Onyxを使わない場合は、初回・再開の`setup-omk-gateway.sh`コマンドから`--with-soracom`を外します。OMK APは標準どおり有効にし、外部通信が必要なGatewayをインターネットに接続できる有線LANへ接続します。
+Onyxを使わない場合は、初回・再開・更新の`setup-omk-gateway.sh`コマンドから`--with-soracom`を外します。OMK APは標準どおり有効にし、外部通信が必要なGatewayをインターネットに接続できる有線LANへ接続します。
 
 初回セットアップ、AP切り替え後のBLE・Bルートサービス導入、更新にはダウンロードが必要です。APへ接続したPCからインターネットを共有できるわけではありません。Gateway自身の通信経路を確保してください。構築後のローカル計測・保存・表示は外部通信なしでも利用できます。
 
@@ -24,7 +31,7 @@ DashboardやMQTTは、標準ではGateway本体とOMK AP向けに公開されま
 
 ## plan-DUのSIMを使う
 
-初回・再開のGatewayセットアップコマンドの先頭に`SORACOM_APN=du.soracom.io`を付けます。Onyxの個別設定なら次を使います。
+初回・再開・更新のいずれも、`--with-soracom`付きのGatewayセットアップコマンドの先頭に`SORACOM_APN=du.soracom.io`を付けます。接続中の`soracom`は維持されますが、未接続時に指定を省くと既存のAPNも既定の`soracom.io`に変更される場合があります。Onyxの個別設定なら次を使います。
 
 ```bash
 ./scripts/setup-soracom-onyx.sh --apn du.soracom.io
@@ -48,7 +55,26 @@ DashboardやMQTTは、標準ではGateway本体とOMK AP向けに公開されま
 - [「OMK Nodeで計測範囲を拡張する」](node-and-sensors.md)：BLE中継とNode間Mesh中継の使い分け・詳細図。
 - [「OMK ESP32 Node」](../../firmware/esp32/omk-node/README.md)：手動設定、Mesh、診断の技術情報。
 - [「データ経路とMQTT仕様」](../developer/data-and-mqtt.md)：Gateway内部の受信・保存・送信。
-- [「harvest-uploader」](../../services/harvest-uploader/README.md)：SORACOM Harvestへの送信。標準Composeではuploaderも起動するため、Harvest側の利用設定と送信動作はこの文書で確認します。
+- [「harvest-uploader」](../../services/harvest-uploader/README.md)：SORACOM Harvestへの送信項目・集約方法・再送条件。
+
+## 計測データをローカルだけに保存する
+
+標準セットアップにはHarvest送信を無効にするオプションがありません。`--with-soracom`を外してもOnyxの設定を省くだけで、`harvest-uploader`は起動します。既定の送信先は`http://harvest.soracom.io`です。
+
+既設機器がある場合などは、起動から停止までの間にも送信を試みることがあります。導入・更新中も外部へデータを出せない場合は、ダウンロードに必要な通信を確保しつつ、あらかじめネットワーク側で送信先への通信を制限し、**停止を確認するまで制限を維持してください。**
+
+- 新規導入では、Gatewayセットアップの手順6が完了したら、センサやBルートの設定を始める前に次の操作を行います。
+- 更新やセットアップの再実行では、`harvest-uploader`が再び起動します。**成功・失敗・中断を問わず、処理終了後に毎回、次の操作で停止し、状態を確認してください。** 通常の`docker compose up`を実行した後も同様です。
+
+```bash
+cd ~/projects/omk
+docker compose stop harvest-uploader
+docker compose ps -a harvest-uploader
+```
+
+状態が`Exited`になったことを確認してください。この操作で停止するのはHarvest送信だけです。ローカルでの計測・保存・表示や、Gatewayのほかの外部通信は続きます。
+
+再開時に停止中の計測分を保存ファイルから読み出して送ることはありません。ただし、停止前の未送信分がキューに残っていると、起動時に期限内の分が再送される場合があります。
 
 ## 機器を追加した構成の費用例
 

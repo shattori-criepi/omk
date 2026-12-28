@@ -4,6 +4,9 @@
 
 想定するサブディレクトリは次のとおりです。
 
+- `ble/`: BLEセンサとNodeの登録台帳
+- `provisioning/nodes/`: Gatewayが保持する各Nodeの認証情報。秘密情報として扱い、公開・共有しない
+- `site/site_uuid`: 設置サイトの識別情報。再構築時は[system-managerのSIM Tag連携](../services/system-manager/README.md)を確認する
 - `broute-meter/`: ホスト上のBルートサービスによるCSV、回復状態などの固有一次保存。MQTT経由のJSONLとは別経路であり、Git管理外
 - `sensors/`: `sensor-collector`がMQTTメッセージを`YYYY/MM/DD.jsonl`へ保存する一次データ。Git管理外
 - `latest/`: collectorがatomic置換する瞬時値cache。Dashboardは`items/<stable-item-id>.json`と検出済み候補の`catalog.json`を表示候補と設定の基準として使う。`broute_power.json`、`sen66.json`、`ichijo_power_flow.json`は互換出力として併行して保持する。Git管理外

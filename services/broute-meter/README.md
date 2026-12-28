@@ -22,6 +22,8 @@ RS-WSUHA-Pを介して低圧スマート電力量メーターから瞬時電力�
 
 ## セットアップ
 
+以下は単体開発用の新規導入例です。設定ファイルは未作成のものだけをコピーします。既存の設定や認証情報をサンプルで上書きしないでください。標準Gatewayの更新は[Gatewayの保守手順](../../docs/user/gateway-maintenance.md#gatewayのomkソフトウェアを更新する)に従います。
+
 ### Ubuntu（WSL2）
 
 Windows 11上のUbuntuターミナルで次を実行します。PythonアプリケーションはWindows側ではなくUbuntu側で動かします。
@@ -32,8 +34,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
-cp config/settings.example.yaml config/settings.yaml
-cp config/credentials.example.yaml config/credentials.yaml
+cp -n config/settings.example.yaml config/settings.yaml
+cp -n config/credentials.example.yaml config/credentials.yaml
 ```
 
 ### Raspberry Pi OS
@@ -44,8 +46,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e '.[dev]'
-cp config/settings.example.yaml config/settings.yaml
-cp config/credentials.example.yaml config/credentials.yaml
+cp -n config/settings.example.yaml config/settings.yaml
+cp -n config/credentials.example.yaml config/credentials.yaml
 ```
 
 `config/credentials.yaml`、`config/settings.yaml`、`.env`はGit管理対象外です。リポジトリへ登録するのはダミー値を含む`*.example.yaml`だけです。
@@ -307,17 +309,23 @@ identity未登録の通常計測・通常の`setup-adapter`には登録は不要
 
 ### USB recovery対象の初回登録（管理者）
 
-先に通常のsetupでアプリケーションとhelperを更新してください。次はrepository rootから実行します。`config/settings.yaml`の`serial.port`に実機のby-idを明示し、他のプロセスが同じportを使用していない状態にします。
+通常のsetupでアプリケーションとhelperを導入済みの環境を対象とします。交換時は既存の`serial.port`が残るため、setupの再実行だけでは新個体に切り替わりません。まずrepository rootからserviceを停止します。
 
 ```bash
 sudo systemctl stop omk-broute-meter.service
 cd services/broute-meter
-sudo .venv/bin/python -m broute_meter --settings config/settings.yaml \
-  setup-adapter --trust-usb-recovery
-sudo systemctl start omk-broute-meter.service
 ```
 
-これは管理者が信頼できるOMKコード／venvを明示的にroot実行する操作です。登録コマンド自体をservice用sudoersへ追加しないでください。Bルート認証情報は読み込まず、実機の設定読出し（不一致なら既存設定に従って変更・再確認）に成功し、通信前後のUSB identityが一致した場合だけ登録します。`--mock`は禁止し、service用ログファイルも作成しません。同じ個体の再登録は変更なし、別個体への自動上書きは拒否します。交換時はserviceを停止し、管理者が既存identityを退避・削除してから新個体と正常通信して再登録してください。設定不能な個体をdescriptorだけで登録する手順はありません。
+交換時は、管理者が旧個体の登録ファイル`/etc/omk/broute-usb-recovery.conf`を退避して登録先から外します。実物と[シリアルポート](#シリアルポートの確認)を照合し、`config/settings.yaml`の`serial.port`に対象の`/dev/serial/by-id/...`を明示します。他のプロセスが同じportを使用していないことを確認して登録します。
+
+```bash
+sudo .venv/bin/python -m broute_meter --settings config/settings.yaml \
+  setup-adapter --trust-usb-recovery
+```
+
+登録成功後に`sudo systemctl start omk-broute-meter.service`で再開します。
+
+これは管理者が信頼できるOMKコード／venvを明示的にroot実行する操作です。登録コマンド自体をservice用sudoersへ追加しないでください。Bルート認証情報は読み込まず、実機の設定読出し（不一致なら既存設定に従って変更・再確認）に成功し、通信前後のUSB identityが一致した場合だけ登録します。`--mock`は禁止し、service用ログファイルも作成しません。同じ個体の再登録は変更なし、別個体への自動上書きは拒否します。設定不能な個体をdescriptorだけで登録する手順はありません。
 
 引数なしの`/usr/local/lib/omk/cycle-gateway-usb-vbus`はB-route専用です。安全なtrusted登録、直前のlogical resetが発行したroot管理の10分・1回限りの許可、root側の1時間cooldown、Pi 4・`1-1`・`2109:3431`・USB2系4-port hubを確認してから固定の`uhubctl -l 1-1 -a cycle -d 5`だけを実行し、終了・中断時もbest-effortでpower ONを試みます。後者はオンボードUSBをgangedで切断するため、他のUSB機器やLTEモデムを個別対象として扱うものではありません。USB identity検証でlogical resetを拒否した場合、VBUS cycleへは進みません。 adapterが消失していても新鮮なroot許可と矛盾のないtopologyがあれば復旧を許可し、許可なしの直接実行は拒否します。両helperとsudoersは一緒に更新してください。詳細な権限境界、各段階のidentity追跡、更新・実機確認計画は[USB recovery設計](docs/usb-recovery.md)を参照してください。
 

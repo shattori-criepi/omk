@@ -1,28 +1,28 @@
 # OMK ESP32 Node
 
-AtomS3 Lite用ファームウェアはNative ESP-WIFI-MESHでSEN66の計測とSwitchBot BLE中継を行います。非RootはBLE観測と計測をMeshで送り、Rootは自機の計測と子NodeのデータをGatewayのMQTTへ渡します。Rootは子NodeからのBLE観測を中継する間、自機のBLEスキャンを休止します。[通信方式と運用上の制約](../../../docs/decisions/esp-wifi-mesh-node-networking.md)
+AtomS3 Lite用ファームウェアはNative ESP-WIFI-MESHでSEN66の計測とSwitchBot BLE中継を行います。非RootはBLE観測と計測をMeshで送り、Rootは自機の計測と子NodeのデータをGatewayのMQTTへ渡します。Rootは子Nodeの有無にかかわらず自機のBLEスキャンを停止します。[通信方式と運用上の制約](../../../docs/decisions/esp-wifi-mesh-node-networking.md)
 
 ## BLE中継と再接続
 
 Gatewayは有効なSwitchBot物理IDをソートし、小文字12桁hexを連結したASCII列のCRC32をNodeの30秒heartbeat（`ble_digest`、未同期はnull）と照合します。変更・不一致時に `omk/node/<node_id>/ble_list/config` へ対象の `boot_id` と `ids` を1通送ります。登録一覧はRAMのみで64台まで、同時追跡は16台です。65台目の登録・有効化はGatewayがHTTP 400で拒否します。既存の登録情報が上限を超えている場合は警告を記録して配布を見送り、Nodeは直前の完全な一覧を使用します。初回同期前は中継を待ちます。
 
-親未接続・Root不在・投票中が連続30秒になるとスキャンを休止し、安定した接続が10秒続くと再開します。Rootのスキャンは常に休止します。切断・リンク世代変更では観測窓を破棄し、登録一覧は保持します。自己組織化の復元が続けて失敗した場合は通常のMesh復旧に戻り、必要なら5分後に復元を再試行します。[バッチ形式とGatewayの経路選択](../../../docs/decisions/ble-direct-relay-route-selection.md)
+親未接続・Root不在・投票中が連続30秒になるとスキャンを休止し、安定した接続が10秒続くと再開します。切断・リンク世代変更では観測窓を破棄し、登録一覧は保持します。自己組織化の復元が続けて失敗した場合は通常のMesh復旧に戻り、必要なら5分後に復元を再試行します。[バッチ形式とGatewayの経路選択](../../../docs/decisions/ble-direct-relay-route-selection.md)
 
-SDK標準の親RSSI監視は `cnx_rssi=-80 dBm`、監視期間60秒で有効にし、他の親選択パラメータはSDKの値を保持します。非Rootの通信途絶開始時刻はepochから分離し、重複切断通知・再接続・復旧API成功では更新しません。途絶後に生成したstatusに対する検証済みRoot receiptで回復を確認します。親切断・Root不在の途絶が120〜150秒続くと親再選択を判定し、投票中などの抑制と5分＋jitterの実行間隔を守ります。未解消の通信途絶・送信停止・receipt停止はこの間隔で再試行を継続し、品質劣化のみの修復には直近1時間3回の制限を残します。SEN66計測とBLE中継の処理は継続します。
+SDK標準の親RSSI監視は `cnx_rssi=-80 dBm`、監視期間60秒で有効にし、他の親選択パラメータはSDKの値を保持します。非Rootの通信途絶開始時刻はepochから分離し、重複切断通知・再接続・復旧API成功では更新しません。途絶後に生成したstatusに対する検証済みRoot receiptで回復を確認します。親切断・Root不在の途絶が120〜150秒続くと親再選択を判定し、投票中などの抑制と5分＋jitterの実行間隔を守ります。未解消の通信途絶・送信停止・receipt停止はこの間隔で再試行を継続し、品質劣化のみの修復には直近1時間3回の制限を残します。SEN66計測は続けます。BLEスキャンの休止条件は上記のとおりです。
 
 ### Rootの上位通信の復旧
 
 Rootでは、AP切断、Root不在、IP喪失、MQTT未接続、登録用QoS 1の応答待ちのうち、最初に検出した時点から途絶時間を測ります。通常は30秒ごとに登録状態を送ります。現行のMQTT接続で有効なPUBACKを受けると計時を終了し、Rootを離れたときとMesh停止時にも破棄します。親への再接続、DHCP更新、MQTT接続やクライアント再生成、復旧API成功では開始時刻を更新しません。
 
-AP未接続なら途絶から120〜150秒後に再接続を要求し、以後は5分＋端末別の遅延（0〜30秒）を空けます。MQTT未接続が続く場合は約5分でクライアント再生成を試みます。投票中や復旧抑制中は操作を保留します。途絶が600〜630秒続くと、現在もRootで同じ途絶が続いていることを再確認してソフトウェア再起動します。子Nodeの送信停止による再起動と制限を共有し、自動再起動後はRTCメモリの記録により起動後1時間は再起動を抑制します。電源投入で制限は解除されます。
+AP未接続なら途絶から120〜150秒後に再接続を要求し、以後は5分＋端末別の遅延（0〜30秒）を空けます。AP接続後にIPがなければDHCPの開始を要求します。MQTT接続中に登録用PUBACKが止まると、通常は120〜150秒の猶予後に切断を要求し、さらに120秒以上応答が戻らなければクライアント再生成を試みます。MQTT未接続が続く場合は約5分で再生成を試みます。登録用PUBACK待ちが再接続をまたいで300〜330秒に達した場合は、新しい接続の猶予を待ち直しません。再生成の再試行には15分＋端末別の遅延を空けます。投票中や復旧抑制中は操作を保留します。途絶が600〜630秒続くと、現在もRootで同じ途絶が続いていることを再確認してソフトウェア再起動します。子Nodeの送信停止による再起動と制限を共有し、自動再起動後はRTCメモリの記録により起動後1時間は再起動を抑制します。電源投入以外のリセットでRTC記録が不正な場合も起動後1時間は抑制し、電源投入で制限を解除します。
 
 heartbeatの `recovery.req` は復旧処理の選択回数、`ok` は処理が成功扱いで終了した回数、`err` は最後の処理結果コードです。`ack` は登録用QoS 1のPUBACK受信回数で、計測・BLE観測（QoS 0）の到達は確認できません。回数は起動ごとに0から始まり、65,535で飽和します。Rootの途絶で再起動した直後の起動では `mesh_restart` に `root_outage` が入ります。
 
 ## 配布ファームウェア
 
-Dashboardの初回セットアップ、通常更新、再セットアップは、Gatewayで取得した `main` の `prebuilt/atom-s3-lite/` にある配布ファームウェアを使います。同じMeshに参加させるNodeはNative Mesh版に揃えてください。
+Dashboardの初回セットアップ、通常更新、再セットアップは、Gatewayで取得した `main` の `prebuilt/atom-s3-lite/` にある配布ファームウェアを使います。増設時もGatewayを先に更新し、同じMeshに参加する[既設・新設の全Nodeを同じファームウェア版に揃えてください](../../../docs/user/node-maintenance.md#ファームウェアを更新する)。
 
-配布ファイルのサイズとSHA-256は[manifest.json](prebuilt/atom-s3-lite/manifest.json)、ビルドの由来と実環境試験の結果は[provenance.json](prebuilt/atom-s3-lite/provenance.json)を参照してください。第三者ソフトウェアの許諾は[第三者通知](prebuilt/atom-s3-lite/THIRD_PARTY_NOTICES.md)に記載しています。
+配布ファイルのサイズとSHA-256は[manifest.json](prebuilt/atom-s3-lite/manifest.json)、ビルドの由来と実環境試験の実施状況は[provenance.json](prebuilt/atom-s3-lite/provenance.json)を参照してください。第三者ソフトウェアの許諾は[第三者通知](prebuilt/atom-s3-lite/THIRD_PARTY_NOTICES.md)に記載しています。
 
 ## 有線センサの識別（M4）
 

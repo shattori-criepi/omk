@@ -36,7 +36,7 @@ flowchart LR
 - SEN66 Nodeは、配線したSEN66の計測値をWi-FiでGatewayへ送ります。Gatewayと通信できる位置へ設置します。
 - BLEセンサはGatewayで直接受信できます。
 - Bルートを使う場合は、RS-WSUHA-Pがスマートメーターと通信します。
-- OnyxはGateway自身の外部通信に使います。SORACOM Harvestへの送信や遠隔管理には、利用するサービス側の設定も必要です。
+- OnyxはGateway自身の外部通信に使います。標準構成では、電力や温湿度、人感・開閉状態などを集約し、SORACOM Harvestへの送信を試みます。受信・保存には回線とサービス側の設定が必要です。送信を希望しない場合は、導入前に[ローカルだけで運用する方法と制約](advanced-configuration.md#計測データをローカルだけに保存する)を確認してください。
 
 ## OMK内部をつなぐネットワーク
 

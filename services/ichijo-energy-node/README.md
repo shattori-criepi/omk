@@ -16,7 +16,7 @@
 Validated PV / battery / PCS ECHONET Lite profile -- UDP/3610, GET only --> Raspberry Pi --> MQTT --> OMK collector (omk/#)
 ```
 
-`sensor-collector`はすでに`omk/#`を購読しているため、`power-flow`と`status`は変更なしでJSONL一次保存されます。正常な`power-flow`は表示用の`data/latest/ichijo_power_flow.json`も更新し、dashboardのPV・蓄電池表示に使用されます。
+`sensor-collector`はすでに`omk/#`を購読しているため、`power-flow`と`status`は変更なしでJSONL一次保存されます。正常な`power-flow`はDashboardの表示用に`data/latest/catalog.json`と`data/latest/items/`の項目を更新します。`data/latest/ichijo_power_flow.json`は旧固定表示用の互換出力です。
 
 ## Validated equipment profile
 
@@ -120,6 +120,6 @@ QoSは0です。`omk/<device_id>/power-flow`はサイクルごとに1件、retai
 
 `Network configuration error`は対象インターフェースにIPv4がない状態です。`ECHONET timeout`は対象IP、同一L2接続、UDP 3610、送信元が3610であることを確認します。DEBUGログで生フレームを確認できますが、通常ログへは出しません。
 
-対象IPの将来的な変更、自動探索、E7正値の意味、長期連続運転、ネットワーク切断からの実機復旧、OMK専用AP経由のMQTTは未実装・未確認です。`power-flow`のJSONL→Parquet変換とlatest JSON経由のdashboard表示は対応済みです。dashboardはこのprofileのデータが10分を超えて古い場合、Bルート電力へフォールバックします。
+対象IPの将来的な変更、自動探索、E7正値の意味、長期連続運転、ネットワーク切断からの実機復旧、OMK専用AP経由のMQTTは未実装・未確認です。`power-flow`のJSONL→Parquet変換とlatest JSON経由のdashboard表示は対応済みです。[Dashboard](../dashboard/README.md)では「カスタム」で対象項目を選択します。10分を超えて古くなった項目は表示できなくなり、Bルート電力への自動切替はありません。
 
 旧設定で`MQTT_HOST=192.168.50.1`を指定している場合は、`/etc/omk/ichijo-energy-node.env`を`127.0.0.1`へ変更してからsetupを再実行してください。setupはこの旧設定を検出すると、service変更前に停止します。

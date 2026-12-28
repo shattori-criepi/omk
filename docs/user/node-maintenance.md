@@ -37,7 +37,7 @@ Logical IDを登録済みのNodeが以前と同じWi-Fiへ接続できる場合�
 再セットアップでは、Gatewayに同梱されたファームウェアを書き込み、**認証情報を置き換え、Wi-Fiを設定し直し、以前のLogical IDを解除します。** Node IDは変わりません。SEN66を使う場合は、作業前に「機器管理」で対象NodeのLogical IDを控えてください。
 
 1. 対象のAtomS3 LiteだけをGatewayへUSB接続します。ほかの同種USB機器は一時的に取り外します。OnyxとRS-WSUHA-Pは接続したままで構いません。
-2. Dashboardの「管理メニュー → 機器管理」で、「接続: USB接続」のNodeカードにある「OMK Nodeを再セットアップ（設定を初期化）」を押します。
+2. Dashboardの「管理メニュー → 機器管理」で、「接続: USB接続」のNodeカードにある「OMK Nodeを再セットアップ（設定を初期化）」を押します。使用済みなのに「OMK firmware未確認」と初回用の確認欄だけが表示された場合は、チェックを入れず、[Nodeセットアップの診断](troubleshooting.md#nodeセットアップを診断する)へ進みます。
 3. 確認画面で、Wi-Fiが再設定されLogical IDが消去されることを読み、実行します。
 4. USB接続と給電を維持し、「セットアップ完了」と表示されるまで待ちます。
 5. SEN66を使う場合は、控えておいたLogical IDを[登録し直し](esp32-node-setup.md#3-sen66を確認して登録する)、[設置場所で計測を確認](esp32-node-setup.md#4-設置して正常動作を確認する)します。組み立て済みケースの蓋は外す必要はありません。中継専用NodeはLogical IDの登録が不要です。[中継専用Nodeの設置・通信確認](relay-node-setup.md#4-設置する)へ進んでください。

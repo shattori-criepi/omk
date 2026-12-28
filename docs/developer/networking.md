@@ -6,17 +6,23 @@
 
 - Gateway自身は`wwan0`、EthernetなどのWAN経路からInternetへ接続できる。
 - OMK AP clientはGatewayのローカルサービスへ接続できる。
-- AP clientはMQTT（`192.168.50.1:1883`）とDashboard（`192.168.50.1:8000`）へ接続できる。
+- AP clientはMQTT（`192.168.50.1:1883`）とDashboard（`192.168.50.1:8000`）、標準構成のNTP（`192.168.50.1`のUDP 123番）へ接続できる。
 - AP clientをWANや他の外部インターフェースへ転送しない。
 - AP側IPv6は無効にする。
 
 `NetworkManager`の`ipv4.method shared`はDHCP払い出しに使うだけで、Internet共有を目的にしません。shared-mode dnsmasqには`no-resolv`を設定し、AP clientの上流DNS解決も停止します。
 
+## Gatewayの時刻同期とAP端末向けNTP
+
+標準セットアップでは、`setup-wifi-access-point.sh --prepare`でAPのIPv4設定が既定の`192.168.50.1/24`の場合にchronyを導入し、`chrony.service`を有効化・起動します。Gatewayの同期先はOSのchrony設定を使います。OMKは[AP向け設定](../../services/chrony/omk-ap.conf)を`/etc/chrony/conf.d/omk-ap.conf`に配置し、変更時にサービスを再起動します。別のAPアドレスを指定した場合や`--activate`だけを実行した場合はこの設定を行いません。
+
+`allow 192.168.50.0/24`で同サブネットからのNTP要求を許可します。AP端末ではNTPサーバーに`192.168.50.1`を指定します。OMKはDHCPによるNTPサーバーの配布や、上流と未同期のGatewayを基準時計にする設定を追加しません。APへの接続だけでは時刻同期の成立を確認できません。現行のOMK NodeのSEN66データには[Gatewayでの受信時刻](data-and-mqtt.md#sen66node登録)を使います。
+
 ## Native ESP-WIFI-MESH
 
-AtomS3 Liteの開発版では、非RootのNodeが上りメッセージをMesh経由でRootに送り、RootがGateway APのSTAとしてMosquitto（`192.168.50.1:1883`）へ接続する。Gatewayは既存のAP専用MQTT socketを使う。Mesh IDとMesh APパスワードは保存済みGateway SSID/PSKから実行時に導出する。
+AtomS3 Liteの現行配布版では、非RootのNodeが上りメッセージをMesh経由でRootに送り、RootがGateway APのSTAとしてMosquitto（`192.168.50.1:1883`）へ接続する。Gatewayは既存のAP専用MQTT socketを使う。Mesh IDとMesh APパスワードは保存済みGateway SSID/PSKから実行時に導出する。
 
-旧prebuiltは子NodeがRoot経由でDHCPとNAPTを利用する旧方式である。Native Meshとは異なるMeshを形成する。[Nodeの通信設計](../decisions/esp-wifi-mesh-node-networking.md)
+旧Mesh方式の配布版では子NodeがRoot経由でDHCPとNAPTを利用する。Native Meshとは異なるMeshを形成する。[Nodeの通信設計](../decisions/esp-wifi-mesh-node-networking.md)
 
 ## forwardingルール
 

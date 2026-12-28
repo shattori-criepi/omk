@@ -10,7 +10,7 @@ Pi上で`scripts/setup-ble-sensor-manager.sh`を実行すると、virtualenvの�
 
 Nodeの初回Wi-Fi設定はBLE Sensor Managerでは行わない。一般利用者はNodeをGatewayへUSB接続し、[Dashboardのセットアップ](../../docs/user/esp32-node-setup.md)でsystem-managerにprebuilt書込みとWi-Fi設定を要求する。通常firmware導入済みNodeへの開発用Wi-Fi設定には`python3 scripts/provision_omk_node_via_usb.py`も利用できる。USB transportはNode IDを取得し、credential保存・software reboot・MQTT registration statusまでを確認する。通常のBLE scan、SwitchBot relay、MQTT Node registrationはこの操作から独立して継続する。
 
-Nodeの`node_id`はeFuse由来の物理IDであり、`logical_id`はNode自身が測定値を`omk/<logical_id>/...`へ送る場合だけの論理IDである。`logical_id`は全Nodeで一意でなければならず、Gatewayは重複した登録要求・ACK・registration statusを拒否する。BLE relay専用Nodeはrelay topicに`node_id`を使うため、`logical_id`を登録する必要はない。
+Nodeの`node_id`はeFuse由来の物理IDであり、`logical_id`はSEN66の測定トピック`omk/<logical_id>/sen66`に使う論理IDである。現行のNative MeshではGatewayがこのトピックへpublishする。`logical_id`は全Nodeで一意でなければならず、Gatewayは重複した登録要求・ACK・registration statusを拒否する。BLE relay専用Nodeはrelay topicに`node_id`を使うため、`logical_id`を登録する必要はない。
 
 新品Gatewayでも、NodeがMQTT接続時に送るretained `registration/status`の`logical_id`から登録情報を復元する。Node自身のNVSを情報源とし、以前のGateway registryやACKは不要。IDのない旧firmwareのregistered statusも受理し、既存のLogical IDを保持する。`provisioned` statusは従来どおり登録を解除する。payloadと互換性の詳細は[MQTT仕様](../../docs/developer/data-and-mqtt.md#payload)を参照。
 
@@ -24,19 +24,19 @@ Rootが `omk-relay/<node_id>/sen66/raw` に転送した測定値は、登録状�
 
 ## ESP32 Node relay入力
 
-ESP32 NodeはGatewayの`sensor_id`、SwitchBotの機種判定、decoderを持たない。Nodeはmanufacturer data、service data、BLE address、RSSIをraw observationとして次の内部MQTT topicへpublishし、Gatewayがdirect BLEと同じdecoderで`device_key`を決定する。
+Native Meshの非Rootは有効登録一覧で中継対象を絞り、manufacturer data、service data、BLE address、RSSIなどをバッチにまとめます。Rootが次の内部MQTT topicへpublishし、Gatewayがdirect BLEと同じdecoderで`device_key`を決定します。
 
 ```text
 omk-relay/<relay_node_id>/ble/raw
 ```
 
-このサービスはこのtopicを購読し、既存registryで`device_key`に対応するsensorを特定します。登録済みかつ`enabled=true`のenvironment、motion、contact、power sensorだけを、Gateway受信時刻を`measured_at`として通常のsensor topicへ`source: "relay"`と`relay_node_id`を保ったまま再publishします。未登録・disabledのdevice_keyは通常sensor topicへpublishせず、自動登録もしません。
+このサービスが内部topicを購読し、registryで`device_key`に対応するセンサを特定します。登録済みで`enabled=true`のenvironment、motion、contact、powerだけを通常topicへ`source: "relay"`と`relay_node_id`付きでpublishします。`measured_at`はバッチの場合、Gateway受信時刻から各行の`age_ms`を引いた値です。未登録機器の自動登録は行いません。
 
 direct BLEも同じ通常のsensor topicへ`source: "direct"`でpublishします。Gatewayは有効なdirect observationを受信してから30秒未満のrelayを抑止し、direct復帰時は同値でも最初のdirectを即時publishします。経路の冗長化とJSONL/Harvestでの重複排除は[`docs/decisions/ble-direct-relay-route-selection.md`](../../docs/decisions/ble-direct-relay-route-selection.md)を参照してください。
 
 Dashboardの機器管理内のセンサ登録フローでは、未登録のBLEアドバタイズを発見・分類し、IDを提案した後、選択した表示名とlocationで登録します。`temperature_humidity_sensor`と`waterproof_sensor`には未使用で最小の`th-xxx`、`co2_sensor`には`co2-xxx`、状態センサには対応する`motion-xxx`（人感センサーとPresence Sensor Pro）/ `contact-xxx`を提案します。センサを交換した場合は、原則として新しい論理IDを発行します。
 
-未知のSwitchBot BLEアドバタイズは、セットアップ中にmanufacturer dataとservice dataの生hexを付けて意図的に表示します。推測した値をpublishせずに、Meter Pro CO2、人感センサ、開閉センサを実機で検証できるようにするためです。
+セットアップ中の未知のSwitchBot機器は、候補APIのraw情報でmanufacturer dataとservice dataの生hexを確認できます。Dashboardでは登録可能な候補だけを表示し、生hexは表示しません。
 
 OMKでは製品名と内部modelを分離しています。SwitchBot MeterおよびMeter Plusは`temperature_humidity_sensor`、SwitchBot Meter Pro CO2は`co2_sensor`を使用します。旧来の`meter`、`meter_plus`、`meter_pro_co2`を持つ既存registryは互換的に読み込み、次回のregistry更新時に現行名へ書き換えます。
 
@@ -56,13 +56,13 @@ OMKでは製品名と内部modelを分離しています。SwitchBot Meterおよ
 
 管理画面の`/admin/sensors`では、編集画面から登録済みBLEセンサを`device_key`単位で登録解除できます。この操作はregistryの登録情報だけを削除し、JSONL、Parquet、Harvest retry queue、SORACOM Harvest Data、MQTTの過去履歴には一切触れません。削除された`sensor_id`は空くため、故障交換時は旧センサを削除し、セットアップモードで発見した新品へ同じ`sensor_id`を再使用できます。
 
-`enabled=false`は一時的な停止であり、registryと`sensor_id`の占有を維持しつつruntime stateの更新だけを続け、MQTT publishを止めます。一方、削除後はregistryから完全に外れ、以後MQTT publishしません。周囲で同じ物理デバイスのBLEアドバタイズを受信し続けていれば、未登録candidateとして再び表示され、セットアップから再登録できます。
+`enabled=false`は一時的な停止であり、registryと`sensor_id`の占有を維持し、通常topicへのpublishを止めます。directでは受信によりruntime stateが更新されますが、無効なセンサのrelayは採用しません。一方、削除後はregistryから完全に外れ、以後MQTT publishしません。Gatewayが直接受信し、登録可能な機種と判定できれば、未登録candidateとして再び表示され、セットアップから再登録できます。
 
-BLEアドバタイズはペアリングなしで継続受信します。`enabled=true`のenvironmentセンサは、最初に有効な値を受信した時点で即時publishし、その後は`device_key`ごとに最短10秒間隔でpublishします。runtime stateはBLE受信ごとに更新します。motionとcontactは状態変化時に即時publishし、加えて現在状態を最短10秒間隔でpublishします。これらの制限にはmonotonic clockを使用します。Plug Miniの電力も同じ10秒制限に従いますが、`switch_state`の変化時は即時publishします。`enabled=false`のセンサもruntime stateは更新しますが、MQTTはpublishしません。Plug Miniには`plug-xxx`を提案し、`power_w`と`switch_state`を含む`omk/<sensor_id>/power`をpublishします。
+BLEアドバタイズはペアリングなしで受信します。Nodeのバッチ送信とGatewayのpublishは別々に制御します。[BLEセンサの時刻・送信条件](../../docs/developer/data-and-mqtt.md#bleセンサ)を参照してください。Plug Miniには`plug-xxx`を提案し、`power_w`と`switch_state`を含む`omk/<sensor_id>/power`をpublishします。
 
 対応serviceのdevice typeを先に選び、登録済みmodel hintと矛盾したらunknownにします。serviceがないmanufacturer-only packetは、既存登録のhintに対応する形式だけを検証します。長さ・実測marker・正常値だけで新規機種を判定しません。MeterとMeter Pro CO2の観測済みmanufacturer形式も同じ方針です。CO2の2個体での実測は値形式の根拠であり、16-byte長の機種固有性を保証しません。
 
-manufacturer-only packetは自動ではunknownになります。対応するmanufacturer decoderで再検証し、成立するmodelがちょうど1種類の候補だけに「候補（未確認）」と参考値を表示します。たとえば防水温湿度計では温度・相対湿度、人感センサーでは検知状態を確認できます。複数modelが成立するpacket、不正値、矛盾するservice dataには登録ボタンを出しません。参考値はcandidate APIとDashboardの確認専用で、利用者が機種を確認して登録するまでhint、MQTT通常topic、保存・集約には使いません。Meterの`0x54` / `0x69`、CO₂センサーの`0x35`、Motion Sensorの`0x73` serviceは自動識別を維持します。Motionは妥当なmanufacturer statusがあれば、その検知状態をservice値より優先します。firmware/broadcast modeやservice取得可否により、対応製品でも未認識となる可能性があります。不正値・矛盾は空valuesとし、登録・測定値publishに使いません。登録済み一覧の未識別packetは「機種・データ未確認」と表示します。根拠分類、移行上の注意、実機確認計画は[model evidence設計](docs/switchbot-model-evidence.md)を参照してください。
+manufacturer-only packetは自動ではunknownになります。対応するmanufacturer decoderで再検証し、成立するmodelがちょうど1種類の候補だけに「候補（未確認）」と参考値を表示します。たとえば防水温湿度計では温度・相対湿度、人感センサーでは検知状態を確認できます。複数modelが成立するpacket、不正値、矛盾するservice dataには登録ボタンを出しません。参考値はcandidate APIとDashboardの確認専用で、利用者が機種を確認して登録するまでhint、MQTT通常topic、保存・集約には使いません。Meterの`0x54` / `0x69`、CO₂センサーの`0x35`、Motion Sensorの`0x73` serviceは自動識別を維持します。Motionは妥当なmanufacturer statusがあれば、その検知状態をservice値より優先します。firmware/broadcast modeやservice取得可否により、対応製品でも未認識となる可能性があります。不正値・矛盾は空valuesとし、登録・測定値publishに使いません。直前の有効な観測を保持している場合はその観測を使い、登録済み一覧で未識別の観測しかない場合は「機種・データ未確認」と表示します。根拠分類、移行上の注意、実機確認計画は[model evidence設計](docs/switchbot-model-evidence.md)を参照してください。
 
 将来のclassifier変更では、[2026-08-20 SwitchBot raw capture監査](docs/switchbot-raw-capture-audit-2026-08-20.md)に記録した個体数・capture数・byteごとの根拠レベルも参照してください。
 

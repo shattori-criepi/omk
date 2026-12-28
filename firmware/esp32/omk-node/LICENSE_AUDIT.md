@@ -115,11 +115,18 @@ GCCの根拠: [libstdc++ license](https://gcc.gnu.org/onlinedocs/libstdc++/manua
 
 GitHub checkout/ソースarchiveには通知が含まれる。バイナリを別途zip、Release添付、ミラー、製品同梱資料として配る場合も **`THIRD_PARTY_NOTICES.md` を必ず同梱する**。SBOMの同梱は監査の追跡に有用だが、SBOMだけでは許諾本文の代わりにならない。現在のpackage scriptはclean→build後に既存prebuiltディレクトリ内のbinary/manifestのみを置換し、同ディレクトリの通知を消さない。SBOMは自動更新しないため、package更新時に現在の成果から再生成・照合する。
 
-依存、sdkconfig、toolchain、対象boardまたはsourceを変更したら、この監査結果を自動的に流用せず再確認する。新しいbinaryのSBOMハッシュも更新する。手順は次のとおり（repo rootから、既存のPlatformIO環境を使用）。
+依存、sdkconfig、toolchain、対象boardまたはsourceを変更したら、この監査結果を自動的に流用せず再確認する。新しいbinaryのSBOMハッシュも更新する。[配布packageの更新](../../../docs/decisions/usb-node-setup.md)では、package生成時のbuild成果で`provenance.json`を更新し、下のSBOM生成へ直接進む。再buildすると配布binaryとmapやELFの対応が失われることがある。
+
+単独で監査用のbuildを作る場合だけ、repo rootから既存のPlatformIO環境で次を実行する。
 
 ```bash
 pio run -d firmware/esp32/omk-node -e atom-s3-lite -t clean
 pio run -d firmware/esp32/omk-node -e atom-s3-lite
+```
+
+SBOM生成には上記いずれかの同一buildのappとbootloaderを使う。
+
+```bash
 python3 -m venv /tmp/omk-sbom-venv
 /tmp/omk-sbom-venv/bin/pip install esp-idf-sbom==1.4.0
 /tmp/omk-sbom-venv/bin/esp-idf-sbom create --rem-unused --rem-config --file-tags --no-sync-excluded-cves --format spdx-json@2.2 -o /tmp/omk-app.spdx.json firmware/esp32/omk-node/.pio/build/atom-s3-lite/project_description.json

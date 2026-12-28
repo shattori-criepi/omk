@@ -4,6 +4,8 @@
 
 ## この手順の前に
 
+**標準セットアップでは外部送信用の`harvest-uploader`も起動します。** 対象の計測値があると、電力、温湿度、人感・開閉状態などを1分単位で集約し、SORACOM Harvestへの送信を試みます。実際の受信・保存には回線とHarvest側の設定が必要です。外部送信を希望しない場合は、作業前に[ローカルだけで運用する方法と制約](advanced-configuration.md#計測データをローカルだけに保存する)を確認してください。
+
 - Touch Display 2、ケース、Raspberry Pi 4の組み立てを済ませ、USBキーボードを接続します。
 - 利用開始済みのSORACOM Air SIM（nano SIM、plan-D）をOnyxへ挿し、OnyxをGatewayへUSB接続しておきます。ほかのUSBモデムは接続しません。
 - 64GB以上を目安にしたmicroSD、カードリーダー、Windows PC、インターネットに接続できる既存Wi-Fiを用意します。スマートフォンのテザリングを既存Wi-Fiとして使用する場合は、作業中に自動停止しない設定にしてください。
@@ -71,6 +73,8 @@ cd omk
 
 ## 4. Gatewayのセットアップを開始する
 
+microSD交換後も同じサイトとして使う場合は、**次のコマンドを実行する前に**[サイト識別情報を復元](troubleshooting.md#microsd交換後にgatewayを再構築する)してください。
+
 以下はGateway上のコマンドです。初回だけ`--with-base`を付け、OS更新とDockerを導入します。`--with-soracom`により、基本設定の後にOnyxの設定も実行されます。Onyxはこのコマンドの前から接続しておいてください。
 
 ```bash
@@ -131,7 +135,7 @@ OMK APに接続した端末は、NTPサーバにGatewayのアドレス`192.168.5
 | 確認メッセージ | 入力・操作 |
 | --- | --- |
 | `Apply these NetworkManager profile changes? [y/N]` | `y`を入力する |
-| `Show the OMK AP password now? [y/N]` | 既定の`N`のままEnterを押す |
+| `Show the OMK AP password now? [y/N]` | 既存Wi-Fi（`wlan0`）経由のSSH接続時だけ表示されます。Touch Display 2を使う場合は既定の`N`のままEnterを押す |
 | `Activate omk-ap now? This can disconnect SSH [y/N]` | Onyxの接続を確認後、`y`を入力する |
 
 最終AP切り替えは独立した処理として実行されるため、この時点のSSH切断後も進みます。`queued`という表示は切り替えの受付であり、完了の判定は手順9で行います。これより前のダウンロード中などの通信断は、[「トラブルシューティング」](troubleshooting.md#パッケージやomkのダウンロードが失敗する)で対処してください。
@@ -141,6 +145,8 @@ OMK APに接続した端末は、NTPサーバにGatewayのアドレス`192.168.5
 ここからは**GatewayのTouch Display 2とUSBキーボード**を使います。`Ctrl+Alt+T`でターミナルを開き、次の手順7・8のコマンドを本体上で実行します。パスワードを求められたらImagerで決めた`omkdev`のパスワードを入力します。ダウンロードにはOnyxを使います。
 
 PCのWi-Fi一覧でGatewayの`OMK-XXXXXX`形式のSSIDが見えることを確かめ、次へ進んでください。見つからない場合は[「トラブルシューティング」](troubleshooting.md#omk-apがwi-fi一覧に見えない)を参照します。
+
+**ローカルだけで計測する場合は、ここで[Harvest送信を停止](advanced-configuration.md#計測データをローカルだけに保存する)してから手順7へ進みます。**
 
 ## 7. BLE Sensor Managerを設定する
 
