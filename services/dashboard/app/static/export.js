@@ -53,8 +53,7 @@ function jstParts(date = new Date()) {
     .map((part) => [part.type, part.value]));
 }
 
-function jstDate(offset = 0) {
-  const parts = jstParts();
+function jstDate(parts = jstParts(), offset = 0) {
   const date = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + offset));
   return date.toISOString().slice(0, 10);
 }
@@ -178,11 +177,13 @@ function openCalendar(target) {
 }
 
 function applyPreset(preset) {
-  const today = jstDate();
+  const parts = jstParts();
+  const today = jstDate(parts);
   selectedTo = today;
   if (preset === "today") selectedFrom = today;
-  if (preset === "week") selectedFrom = jstDate(-7);
-  if (preset === "month30") selectedFrom = jstDate(-30);
+  // Both endpoints are included in the export.
+  if (preset === "week") selectedFrom = jstDate(parts, -6);
+  if (preset === "month30") selectedFrom = jstDate(parts, -29);
   if (preset === "month") selectedFrom = `${today.slice(0, 7)}-01`;
   renderDates();
 }

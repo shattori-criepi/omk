@@ -35,7 +35,7 @@ MQTTは、各データ取得処理をRaspberry Piへ集約するLAN内の内部�
 - `measurement`は各NodeのBLEスキャン診断レポート（`m`にBase64形式の診断データ）をRootがpublishする。センサの測定値とは別で、通常運用でこのレポートを処理する専用の購読者はない。
 - `ble_list/config`はBLE Sensor Managerから非Rootへの設定である。heartbeatで受け取る`ble_digest`と有効なSwitchBot一覧のCRC32が一致しない場合、対象の`boot_id`と、機器IDをソートして連結した`ids`を送る。64台を超える場合は配布しない。Rootは`omk/node/+/ble_list/config`で受け取る。
 
-collectorとHarvestは`omk/#`をQoS 0で購読する。collectorは診断・設定を含む管理メッセージもJSONLへ保存する。Harvestは測定対象だけを集約する。USB provisioningの完了確認も対象Nodeのregistration statusを使用する。
+collectorとHarvestは`omk/#`をQoS 0で購読する。collectorは診断・設定を含む管理メッセージもJSONLへ保存する。[data-transformer](../../services/data-transformer/README.md#変換対象と出力)は`measurement`と`ble_list/config`を管理情報として`ignored`に集計し、Parquetから除外する。Harvestは測定対象だけを集約する。USB provisioningの完了確認も対象Nodeのregistration statusを使用する。
 
 SEN66測定トピックの例は`omk/sen66-001/sen66`である。
 

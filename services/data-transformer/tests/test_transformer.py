@@ -114,23 +114,48 @@ def test_interval_energy_is_partitioned_by_end_at_and_readable_by_duckdb(tmp_pat
     assert duckdb.connect().execute("SELECT count(*), sum(export_energy_kwh) FROM read_parquet(?)", [str(parquet)]).fetchone() == (1, 2.6)
 
 
+def test_interval_energy_keeps_import_when_reverse_not_supported(tmp_path):
+    input_file = tmp_path / "30.jsonl"
+    interval = _record("omk/broute-001/interval-energy", {
+        "device_id": "broute-001", "start_at": "2026-07-30T12:30:00+09:00",
+        "end_at": "2026-07-30T13:00:00+09:00", "import_energy_kwh": 0.4,
+        "export_energy_kwh": None, "quality_status": "reverse_not_supported",
+    })
+    input_file.write_text(json.dumps(interval) + "\n", encoding="utf-8")
+    output = tmp_path / "processed"
+    result = transform(input_file, output)
+    assert result.converted == 1
+    assert not result.errors
+    parquet = output / "broute_interval_energy/date=2026-07-30/data.parquet"
+    (row,) = pq.read_table(parquet).to_pylist()
+    assert row["import_energy_kwh"] == 0.4
+    assert row["export_energy_kwh"] is None
+    assert row["quality_status"] == "reverse_not_supported"
+
+
 def test_interval_energy_validation_errors(tmp_path):
     valid = {"device_id": "broute-001", "start_at": "2026-07-30T12:30:00+09:00", "end_at": "2026-07-30T13:00:00+09:00", "import_energy_kwh": 0.0, "export_energy_kwh": 2.6, "quality_status": "normal"}
+    import_only = {**valid, "quality_status": "reverse_not_supported", "export_energy_kwh": None}
     cases = [
         ({**valid, "start_at": "not-a-date"}, "invalid_datetime"),
         ({**valid, "end_at": "not-a-date"}, "invalid_datetime"),
         ({**valid, "import_energy_kwh": "zero"}, "invalid_number"),
         ({**valid, "export_energy_kwh": "two"}, "invalid_number"),
+        ({**valid, "export_energy_kwh": None}, "missing_required_field"),
+        ({**import_only, "import_energy_kwh": None}, "missing_required_field"),
+        ({**import_only, "export_energy_kwh": "two"}, "invalid_number"),
+        ({key: value for key, value in import_only.items() if key != "export_energy_kwh"}, "missing_required_field"),
         ({key: value for key, value in valid.items() if key != "quality_status"}, "missing_required_field"),
     ]
     input_file = tmp_path / "30.jsonl"
     input_file.write_text("\n".join(json.dumps(_record("omk/broute-001/interval-energy", payload)) for payload, _ in cases) + "\n", encoding="utf-8")
     result = transform(input_file, tmp_path / "processed")
     assert result.converted == 0
-    assert result.errors == {"invalid_datetime": 2, "invalid_number": 2, "missing_required_field": 1}
+    errors = (tmp_path / "errors/transform/30.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["error"] for line in errors] == [category for _, category in cases]
 
 
-def test_status_topics_are_ignored_without_error_jsonl(tmp_path):
+def test_management_topics_are_ignored_without_error_jsonl(tmp_path):
     input_file = tmp_path / "30.jsonl"
     power = _record("omk/broute-001/power", {"device_id": "broute-001", "measured_at": "2026-07-30T13:00:00+09:00", "net_power_w": 100})
     broute_status = _record("omk/broute-001/status", {"device_id": "broute-001", "status": "online"})
@@ -140,13 +165,15 @@ def test_status_topics_are_ignored_without_error_jsonl(tmp_path):
     registration_status = _record("omk/node/9af9509eb8b6/registration/status", {"status": "registered"})
     registration_ack = _record("omk/node/9af9509eb8b6/registration/ack", {"accepted": True})
     registration_config = _record("omk/node/9af9509eb8b6/registration/config", {"configured": True})
+    scan_report = _record("omk/node/9af9509eb8b6/measurement", {"m": "AQ=="})
+    ble_list = _record("omk/node/9af9509eb8b6/ble_list/config", {"boot_id": "0123456789abcdef", "ids": ""})
     input_file.write_text("\n".join(json.dumps(record) for record in [
         power, broute_status, sen66_status, node_status, recovery_status, registration_status,
-        registration_ack, registration_config,
+        registration_ack, registration_config, scan_report, ble_list,
     ]) + "\n", encoding="utf-8")
     result = transform(input_file, tmp_path / "processed")
     assert result.converted == 1
-    assert result.ignored == 7
+    assert result.ignored == 9
     assert result.ignored_topics == {
         "omk/broute-001/status": 1,
         "omk/sen66-001/status": 1,
@@ -155,6 +182,8 @@ def test_status_topics_are_ignored_without_error_jsonl(tmp_path):
         "omk/node/9af9509eb8b6/registration/status": 1,
         "omk/node/9af9509eb8b6/registration/ack": 1,
         "omk/node/9af9509eb8b6/registration/config": 1,
+        "omk/node/9af9509eb8b6/measurement": 1,
+        "omk/node/9af9509eb8b6/ble_list/config": 1,
     }
     assert not result.errors
     assert not (tmp_path / "errors/transform/30.jsonl").exists()
@@ -162,15 +191,19 @@ def test_status_topics_are_ignored_without_error_jsonl(tmp_path):
 
 def test_unknown_node_topic_is_not_ignored(tmp_path):
     input_file = tmp_path / "30.jsonl"
-    input_file.write_text(json.dumps(_record(
+    topics = [
         "omk/node/9af9509eb8b6/registration",
-        {"status": "registered"},
-    )) + "\n", encoding="utf-8")
+        "omk/node/9af9509eb8b6/ble_list/ack",
+        "omk/node/9af9509eb8b6/other/config",
+        "omk/node//measurement",
+        "omk/sensor/measurement",
+    ]
+    input_file.write_text("".join(json.dumps(_record(topic, {})) + "\n" for topic in topics), encoding="utf-8")
 
     result = transform(input_file, tmp_path / "processed")
 
     assert result.ignored == 0
-    assert result.errors == {"unsupported_topic": 1}
+    assert result.errors == {"unsupported_topic": len(topics)}
 
 
 def test_ichijo_power_flow_is_written_to_partitioned_parquet(tmp_path):

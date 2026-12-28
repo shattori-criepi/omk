@@ -57,6 +57,21 @@ def test_one_dataset_one_day_omits_internal_columns_and_keeps_timezone(tmp_path)
     assert not list((tmp_path / "exports").glob("*.partial"))
 
 
+def test_interval_csv_distinguishes_unsupported_export_from_zero(tmp_path):
+    root = tmp_path / "processed"
+    _write(root, "broute_interval_energy", "2026-08-01", [
+        {"import_energy_kwh": 0.4, "export_energy_kwh": None, "quality_status": "reverse_not_supported"},
+        {"import_energy_kwh": 0.2, "export_energy_kwh": 0.0, "quality_status": "normal"},
+    ])
+    day = date(2026, 8, 1)
+    result = export_parquet(root, tmp_path / "exports", day, day, ["broute_interval_energy"], now=NOW)
+    with zipfile.ZipFile(result.path) as archive:
+        header, unsupported, normal = _csv(archive, "broute_interval_energy.csv")
+    assert header == ["import_energy_kwh", "export_energy_kwh", "quality_status"]
+    assert unsupported == ["0.4", "", "reverse_not_supported"]
+    assert float(normal[1]) == 0
+
+
 def test_multiple_datasets_days_limits_partitions_and_joins_ichijo_errors(tmp_path):
     root = tmp_path / "processed"
     _write(root, "sen66", "2026-07-31", _rows(datetime(2026, 7, 31, 23, tzinfo=JST)))

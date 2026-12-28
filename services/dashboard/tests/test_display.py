@@ -632,6 +632,20 @@ def test_view_model_uses_latest_values_and_parquet_today_energy(tmp_path: Path) 
     assert dashboard.sen66_freshness == FreshnessStatus.NORMAL
 
 
+def test_daily_energy_keeps_import_without_reverse_metering(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _write_parquet(
+        tmp_path, "broute_interval_energy",
+        "end_at TIMESTAMPTZ, import_energy_kwh DOUBLE, export_energy_kwh DOUBLE, quality_status VARCHAR",
+        [(NOW, 0.4, None, "reverse_not_supported"), (NOW - timedelta(minutes=30), 0.2, None, "reverse_not_supported")],
+    )
+    monkeypatch.setattr(dashboard_main, "_DERIVED_ENERGY_CACHE", None)
+    monkeypatch.setattr(dashboard_main, "get_parquet_repository", lambda: ParquetRepository(tmp_path))
+    monkeypatch.setattr(dashboard_main, "get_display_repository", lambda: DisplayRepository(tmp_path / "latest"))
+    values = {item.semantic_role: item.value for item in dashboard_main._dashboard_candidates(NOW)}
+    assert values["today_import_energy"] == "0.6"
+    assert values["today_export_energy"] == "--"
+
+
 def test_view_model_displays_missing_today_energy_totals_as_dash(tmp_path: Path) -> None:
     latest_root = tmp_path / "latest"
     _write_instantaneous_data(latest_root)

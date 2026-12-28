@@ -1,7 +1,42 @@
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required for export UI tests")
+def test_export_presets_include_today_in_jst() -> None:
+    harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const script = require("node:fs").readFileSync(process.argv[1], "utf8");
+const element = { addEventListener() {}, replaceChildren() {}, querySelectorAll: () => [] };
+for (const [instant, today, week, month30] of [
+  ["2024-03-01T15:00:00Z", "2024-03-02", "2024-02-25", "2024-02-02"],
+  ["2025-12-31T15:00:00Z", "2026-01-01", "2025-12-26", "2025-12-03"],
+]) {
+  const context = vm.createContext({
+    Date: class extends Date {
+      constructor(...args) { super(...(args.length ? args : [instant])); }
+    },
+    document: { querySelector: () => element, querySelectorAll: () => [], createElement: () => ({}) },
+    window: { setInterval() {} },
+    fetch: async () => ({ ok: true, json: async () => ({}) }),
+  });
+  vm.runInContext(script, context);
+  assert.equal(vm.runInContext("selectedFrom", context), week, "initial range");
+  for (const [preset, start] of Object.entries({ today, week, month30, month: today.slice(0, 8) + "01" })) {
+    context.applyPreset(preset);
+    assert.equal(vm.runInContext("selectedFrom", context), start, preset);
+    assert.equal(vm.runInContext("selectedTo", context), today, preset);
+  }
+}
+"""
+    subprocess.run(["node", "-e", harness, str(ROOT / "app/static/export.js")], check=True, timeout=10)
 
 
 def test_usb_export_ui_static_contract() -> None:
@@ -54,4 +89,4 @@ def test_usb_export_ui_static_contract() -> None:
     assert "\n  height: 100dvh;" not in export_scroll_css
     assert "<details class=\"export-help\">" in template
     assert "/static/display.css?v=20260902-export-touch-6" in template
-    assert "/static/export.js?v=20260911-usb-identity-1" in template
+    assert "/static/export.js?v=20261228-export-range-1" in template

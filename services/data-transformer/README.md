@@ -30,7 +30,16 @@ services/data-transformer/.venv/bin/python scripts/verify_parquet.py
 
 変換CLIの`python -m data_transformer`では、`--input`の代わりに`--date 2026-07-30 --data-root data/sensors`を指定できます。`--dry-run`、`--log-level DEBUG`も変換CLIのオプションです。これらは上記の`verify_parquet.py`のオプションではありません。パスはコマンドを実行するディレクトリからの相対パスです。
 
-計測トピックのBルート`power`、`cumulative-energy`、`interval-energy`、SEN66の`sen66`、Ichijoの`power-flow`、BLEの`environment`、`motion`、`contact`、`power`をParquetへ変換します。BLEは旧payloadの`sensor_id`を`device_id`として正規化し、`measured_at`がない場合はcollector受信時刻を使用します。`/power`はpayloadの`net_power_w`をBルート、`power_w`をBLEとして識別します。`omk/<device_id>/status`、`omk/node/<node_id>/status`、`omk/node/<node_id>/registration/status`、`omk/node/<node_id>/registration/ack`、`omk/node/<node_id>/registration/config`は管理情報として意図的に除外し、`ignored`と`ignored_topics`にだけ記録します。未知・不正トピックは`data/errors/transform/YYYY-MM-DD.jsonl`へ原因と元行を記録します。
+計測トピックのBルート`power`、`cumulative-energy`、`interval-energy`、SEN66の`sen66`、Ichijoの`power-flow`、BLEの`environment`、`motion`、`contact`、`power`をParquetへ変換します。BLEは旧payloadの`sensor_id`を`device_id`として正規化し、`measured_at`がない場合はcollector受信時刻を使用します。`/power`はpayloadの`net_power_w`をBルート、`power_w`をBLEとして識別します。
+
+Bルートの30分値は、買電量（`import_energy_kwh`）を必須とします。逆方向計量非対応（`quality_status=reverse_not_supported`）のときだけ、売電量（`export_energy_kwh`）の明示的な`null`をそのまま保存します。売電量のキー自体がない行や、通常の30分値で売電量が`null`の行はエラーです。
+
+次の管理トピックはJSONLに残し、Parquetへの変換対象から除外します。`ignored`と`ignored_topics`に集計し、変換エラーには数えません。
+
+- `omk/<device_id>/status`
+- `omk/node/<node_id>/`配下の`status`、`measurement`、`mesh_recovery/status`、`registration/status`、`registration/ack`、`registration/config`、`ble_list/config`
+
+未知・不正トピックは`data/errors/transform/YYYY-MM-DD.jsonl`へ原因と元行を記録します。
 
 出力は `data/processed/<dataset>/date=YYYY-MM-DD/data.parquet` です。データセットは`broute_power`、`broute_cumulative_energy`、`broute_interval_energy`、`sen66`、`ichijo_power_flow`、`ble_environment`、`ble_motion`、`ble_contact`、`ble_power`です。日付はBルート瞬時電力・BLE・Ichijoでは計測時刻、積算電力量では計量時刻、30分値では終了時刻、SEN66ではファームウェアが時計を持たないためcollector受信時刻のJST日付を使用します。Ichijoの`quality=degraded`レコードは計測値がnullでも`errors`（string list）とともに保持しますが、`quality=normal`では主要計測値を引き続き必須とします。今回の正常行があるpartitionは一時ファイルから原子的に置換します。置換前に同じ`source_file`の既存行だけを外してから今回の行を追加するため、同じ`source_file`表記による入力の再実行では重複せず、遅延レコードの処理で別source file由来の既存行を消しません。
 

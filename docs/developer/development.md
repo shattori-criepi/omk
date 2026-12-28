@@ -28,9 +28,40 @@ sudo systemctl status omk-data-transformer.timer --no-pager
 
 ## テスト
 
-各サービスの単体テストは対応READMEに従います。リポジトリ全体では、変更対象に応じてPython test、shell setup test、Compose設定検証を実行します。実機依存のBLE、Bルート、LTE、kioskは、対応ハードウェアを使ってRaspberry Pi上で検証します。
+変更対象に応じて各サービスの単体テスト、セットアップスクリプトのテスト、Compose設定の検証を行います。実機依存のBLE、Bルート、LTE、kioskは、対応ハードウェアを使ってRaspberry Pi上で検証します。
 
 秘密情報、実測データ、SSID/PSK、Bルート認証情報、API tokenをテスト出力・fixture・Gitへ含めません。変更後は少なくとも対象テスト、`git diff --check`、関連文書リンクを確認してください。
+
+### Parquet変換・日計・CSV書き出しの回帰テスト
+
+WSL2で`uv`とNode.js（`node`）を用意し、リポジトリルートから実行します。`node`がない場合、書き出し期間のテストはスキップされます。
+
+初回にPython 3.12のvenvを2つ作成します。data-transformerとdata-exporterはvenvを共用します。Dashboardはpytestとpytzの固定バージョンが異なるため、専用のvenvを使います。作成済みのvenvはそのまま再利用してください。
+
+```bash
+uv python install 3.12
+uv venv --managed-python --python 3.12 --seed services/data-transformer/.venv
+uv venv --managed-python --python 3.12 --seed services/dashboard/.venv
+```
+
+初回とrequirementsの変更時に、依存関係を導入して確認します。
+
+```bash
+uv pip install --python services/data-transformer/.venv/bin/python \
+  -r services/data-transformer/requirements-dev.txt -r services/data-exporter/requirements-dev.txt
+uv pip install --python services/dashboard/.venv/bin/python -r services/dashboard/requirements.txt
+services/data-transformer/.venv/bin/python -m pip check
+services/dashboard/.venv/bin/python -m pip check
+```
+
+次のテストは合成データを使います。venvの有効化や実測データの準備は不要です。
+
+```bash
+(cd services/data-transformer && PYTHONPATH=src .venv/bin/python -m pytest -q tests)
+(cd services/data-exporter && PYTHONPATH=src ../data-transformer/.venv/bin/python -m pytest -q tests/test_engine.py)
+(cd services/dashboard && .venv/bin/python -m pytest -q \
+  tests/test_display.py tests/test_export_ui_static.py tests/test_export_page.py -k 'energy or export')
+```
 
 ## Fresh Gateway Principle
 

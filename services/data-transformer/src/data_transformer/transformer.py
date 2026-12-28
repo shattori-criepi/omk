@@ -271,10 +271,12 @@ def _interval(record: dict[str, Any], source_file: Path, line_number: int) -> tu
     if row["start_at"] > row["end_at"]:
         raise RecordError("invalid_datetime", "payload.start_at must not be after payload.end_at")
     row["import_energy_kwh"] = _number(payload, "import_energy_kwh", required=True)
-    row["export_energy_kwh"] = _number(payload, "export_energy_kwh", required=True)
     quality_status = payload.get("quality_status")
     if not isinstance(quality_status, str) or not quality_status:
         raise RecordError("missing_required_field", "payload.quality_status is required")
+    # The meter still publishes the export key when reverse metering is unsupported.
+    allow_null_export = quality_status == "reverse_not_supported" and "export_energy_kwh" in payload
+    row["export_energy_kwh"] = _number(payload, "export_energy_kwh", required=not allow_null_export)
     row["quality_status"] = quality_status
     return INTERVAL, row["end_at"].date().isoformat(), row
 
@@ -433,7 +435,8 @@ def _is_status_topic(record: dict[str, Any]) -> bool:
         return False
     return (
         (len(parts) == 3 and bool(parts[1]) and parts[2] == "status")
-        or (len(parts) == 4 and parts[1] == "node" and bool(parts[2]) and parts[3] == "status")
+        or (len(parts) == 4 and parts[1] == "node" and bool(parts[2]) and parts[3] in {"status", "measurement"})
+        or (len(parts) == 5 and parts[1] == "node" and bool(parts[2]) and parts[3:] == ["ble_list", "config"])
         or (len(parts) == 5 and parts[1] == "node" and bool(parts[2]) and parts[3] in {"registration", "mesh_recovery"} and parts[4] == "status")
         or (len(parts) == 5 and parts[1] == "node" and bool(parts[2]) and parts[3] == "registration" and parts[4] in {"ack", "config"})
     )
