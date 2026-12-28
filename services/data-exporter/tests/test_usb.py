@@ -30,7 +30,7 @@ def _lsblk(devices):
 
 
 def _usb(filesystem="vfat", mounted=None):
-    return [{"path": "/dev/sda", "type": "disk", "tran": "usb", "serial": "disk-a", "wwn": "wwn-a", "children": [
+    return [{"path": "/dev/sda", "type": "disk", "tran": "usb", "serial": "disk-a", "disk-seq": 42, "wwn": "wwn-a", "children": [
         {"path": "/dev/sda1", "type": "part", "tran": None, "fstype": filesystem, "label": "OMK", "size": 1024,
          "mountpoint": mounted, "uuid": "uuid-a", "partuuid": "partuuid-a"}
     ]}]
@@ -42,7 +42,7 @@ def test_locator_finds_supported_partition_through_usb_parent(filesystem):
     assert status.state == "available"
     assert status.device == "/dev/sda1"
     assert status.filesystem == filesystem
-    assert status.identity == _identity_token("disk-a", "wwn-a", "uuid-a", "partuuid-a")
+    assert status.identity == _identity_token("disk-a", "wwn-a", "uuid-a", "partuuid-a", "42")
 
 
 def test_locator_rejects_supported_usb_without_stable_identity():
@@ -74,6 +74,27 @@ def test_identity_survives_device_path_reenumeration():
     second = UsbLocator(_lsblk(reenumerated)).status()
     assert first.device == "/dev/sda1" and second.device == "/dev/sdb1"
     assert first.identity == second.identity
+
+
+def test_reinsertion_changes_token_even_if_path_and_filesystem_are_reused():
+    nodes = _usb()
+    original = UsbLocator(_lsblk(nodes)).status().identity
+    nodes[0]["disk-seq"] = 43
+    assert original and UsbLocator(_lsblk(nodes)).status().identity != original
+    nodes[0].pop("disk-seq")
+    assert UsbLocator(_lsblk(nodes)).status().state == "identity_unavailable"
+
+
+def test_unmounted_target_with_another_partition_in_use_is_not_removable():
+    nodes = _usb()
+    nodes[0]["children"].append({"path": "/dev/sda2", "fstype": "ext4", "mountpoint": "/media/other"})
+    assert UsbLocator(_lsblk(nodes)).status().state == "in_use"
+
+
+def test_unknown_mount_state_does_not_imply_unmounted():
+    nodes = _usb()
+    nodes[0]["children"][0].pop("mountpoint")
+    assert UsbLocator(_lsblk(nodes)).status().state == "identity_unavailable"
 
 
 def test_locator_handles_absent_ambiguous_and_non_usb():
@@ -124,7 +145,7 @@ def test_export_failure_unmounts_and_unmount_failure_is_not_success(tmp_path, mo
             locator.mounted = True
             (tmp_path / "mount").mkdir(exist_ok=True)
         else: raise RuntimeError("busy")
-    service = UsbExportService(tmp_path, locator, bad_unmount, lambda *args: ExportResult(tmp_path / "x", (), {}), lock_path=tmp_path / "lock2")
+    service = UsbExportService(tmp_path, locator, bad_unmount, lambda *args: ExportResult(tmp_path / "x", (), {}), sync=lambda: None, lock_path=tmp_path / "lock2")
     with pytest.raises(UsbExportError, match="busy") as error: service.export(date(2026, 8, 1), date(2026, 8, 1))
     assert error.value.code == "unmount_failed"
 
@@ -139,7 +160,7 @@ def test_export_uses_existing_automount_and_unmounts_it(tmp_path, monkeypatch):
     def exporter(root, output, *_):
         assert output == mount / "OMK"
         return ExportResult(output / "done.zip", (), {})
-    UsbExportService(tmp_path, locator, helper, exporter, lock_path=tmp_path / "lock").export(date(2026, 8, 1), date(2026, 8, 1))
+    UsbExportService(tmp_path, locator, helper, exporter, sync=lambda: None, lock_path=tmp_path / "lock").export(date(2026, 8, 1), date(2026, 8, 1))
     assert actions == ["unmount"]
 
 
@@ -180,7 +201,7 @@ def test_unmount_identity_mismatch_is_not_relabelled_or_sent_to_helper(tmp_path)
 
     helper_calls = []
     service = UsbExportService(tmp_path, ChangesBeforeUnmount(), lambda action, token: helper_calls.append((action, token)),
-                               lambda *args: ExportResult(tmp_path / "done.zip", (), {}), lock_path=tmp_path / "lock")
+                               lambda *args: ExportResult(tmp_path / "done.zip", (), {}), sync=lambda: None, lock_path=tmp_path / "lock")
     with pytest.raises(UsbExportError, match="usb_changed") as error:
         service.export(date(2026, 8, 1), date(2026, 8, 1))
     assert error.value.code == "usb_changed"
@@ -222,7 +243,7 @@ def test_unmount_verification_retries_until_usb_is_unmounted(tmp_path):
         lambda action, identity: action == "unmount",
         lambda *args: ExportResult(tmp_path / "x.zip", (), {}),
         lock_path=tmp_path / "lock",
-        sleep=sleeps.append,
+        sync=lambda: None, sleep=sleeps.append,
     )
     service.export(date(2026, 8, 1), date(2026, 8, 1))
     assert sleeps == [UNMOUNT_VERIFICATION_INTERVAL_SECONDS]
@@ -237,12 +258,35 @@ def test_unmount_verification_fails_when_usb_remains_mounted(tmp_path):
         lambda action, identity: action == "unmount",
         lambda *args: ExportResult(tmp_path / "x.zip", (), {}),
         lock_path=tmp_path / "lock",
-        sleep=sleeps.append,
+        sync=lambda: None, sleep=sleeps.append,
     )
     with pytest.raises(UsbExportError, match="unmount_failed") as error:
         service.export(date(2026, 8, 1), date(2026, 8, 1))
     assert error.value.code == "unmount_failed"
     assert sleeps == [UNMOUNT_VERIFICATION_INTERVAL_SECONDS] * (UNMOUNT_VERIFICATION_ATTEMPTS - 1)
+
+
+@pytest.mark.parametrize("observation", [
+    UsbStatus("available", identity="b" * 64, mount_state="unmounted"),
+    UsbStatus("available", identity="a" * 64, mount_state="mounted"),
+    UsbStatus("available", identity="a" * 64),
+    UsbStatus("available", mount_state="unmounted"),
+    UsbStatus("ambiguous"), UsbStatus("not_present"), UsbStatus("identity_unavailable"),
+    UsbStatus("unsupported_filesystem"), UsbStatus("error"), UsbExportError("lsblk_failed"),
+])
+def test_unmount_requires_positive_confirmation_for_same_device(tmp_path, observation):
+    class Locator(VerificationLocator):
+        def status(self):
+            if isinstance(observation, Exception):
+                raise observation
+            return observation
+
+    service = UsbExportService(tmp_path, Locator(tmp_path, []), lambda *_: None,
+                               lambda *_: ExportResult(tmp_path / "x.zip", (), {}),
+                               sync=lambda: None, lock_path=tmp_path / "lock")
+    with pytest.raises(UsbExportError) as error:
+        service.export(date(2026, 8, 1), date(2026, 8, 1))
+    assert error.value.code == "unmount_failed"
 
 
 def test_lock_prevents_second_export(tmp_path):
@@ -271,9 +315,9 @@ def test_helper_requests_tree_columns_and_inherits_usb_transport(monkeypatch):
         calls.append(arguments)
         return subprocess.CompletedProcess(arguments, 0, json.dumps({"blockdevices": _usb()}), "")
     monkeypatch.setitem(namespace["subprocess"].__dict__, "run", run)
-    found = namespace["candidate"](_identity_token("disk-a", "wwn-a", "uuid-a", "partuuid-a"))
+    found = namespace["candidate"](_identity_token("disk-a", "wwn-a", "uuid-a", "partuuid-a", "42"))
     assert found["path"] == "/dev/sda1"
-    assert calls == [["/usr/bin/nsenter", "--mount=/proc/1/ns/mnt", "--", "lsblk", "--json", "--bytes", "-o", "NAME,PATH,TYPE,TRAN,FSTYPE,MOUNTPOINT,SERIAL,WWN,UUID,PARTUUID"]]
+    assert calls == [["/usr/bin/nsenter", "--mount=/proc/1/ns/mnt", "--", "lsblk", "--json", "--bytes", "-o", "NAME,PATH,TYPE,TRAN,FSTYPE,MOUNTPOINT,SERIAL,WWN,UUID,PARTUUID,DISK-SEQ"]]
 
 
 @pytest.mark.parametrize(("action", "mountpoint", "expected_command"), [
@@ -288,12 +332,12 @@ def test_helper_runs_mount_actions_in_host_mount_namespace(monkeypatch, action, 
     def run(arguments, **kwargs):
         import json
         calls.append((arguments, kwargs))
-        if arguments[-1] == "NAME,PATH,TYPE,TRAN,FSTYPE,MOUNTPOINT,SERIAL,WWN,UUID,PARTUUID":
+        if arguments[-1] == "NAME,PATH,TYPE,TRAN,FSTYPE,MOUNTPOINT,SERIAL,WWN,UUID,PARTUUID,DISK-SEQ":
             return subprocess.CompletedProcess(arguments, 0, json.dumps({"blockdevices": _usb(mounted=mountpoint)}), "")
         return subprocess.CompletedProcess(arguments, 0, "", "")
     monkeypatch.setitem(namespace["subprocess"].__dict__, "run", run)
     monkeypatch.setattr(namespace["sys"], "argv", ["helper", action])
-    monkeypatch.setattr(namespace["sys"], "stdin", io.StringIO(_identity_token("disk-a", "wwn-a", "uuid-a", "partuuid-a") + "\n"))
+    monkeypatch.setattr(namespace["sys"], "stdin", io.StringIO(_identity_token("disk-a", "wwn-a", "uuid-a", "partuuid-a", "42") + "\n"))
     namespace["main"]()
     assert calls[0][0][:3] == ["/usr/bin/nsenter", "--mount=/proc/1/ns/mnt", "--"]
     assert calls[1][0][:3] == ["/usr/bin/nsenter", "--mount=/proc/1/ns/mnt", "--"]

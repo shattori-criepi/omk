@@ -26,9 +26,12 @@ Dashboardは`host.docker.internal:8788`へHTTPで接続し、Bearer tokenはDash
 - `GET /api/access-point/status` は、NetworkManagerの`omk-ap`プロファイルからSSIDと設定状態だけを返します。
 - `GET /api/access-point/credentials` は、NetworkManagerから都度読んだSSID/PSKを認証済みDashboardバックエンドだけへ返します。PSKは保存・ログ出力せず、sudoersも固定の`nmcli --show-secrets ... omk-ap`コマンドだけを許可します。
 - `GET /api/nodes/usb-candidates`は[USBセットアップ](#usb-node-setup)の候補を返します。互換APIの`POST /api/nodes/usb-provision`は、接続済みのOMK Nodeを`identify`で確認してから固定の`omk-ap`設定を送信し、MQTT registrationまで確認します。APIは任意のコマンド、profile、brokerを受け取らず、POSTされたdevice/node IDを再探索で照合し、操作用に開いた同じserial接続で再identifyしてから送信します。USB protocol v2の`expected_node_id`をfirmwareが保存前に検証します。異なる物理portから同じNode IDが返る場合は候補探索も操作も拒否します。旧firmwareへのfallbackはありません。PSKはresponse・ログへ返しません。
-- `GET /api/export/usb/status`はUSBと書き出し処理の状態および不透明なidentity tokenを返し、`POST /api/export/usb`はそのtokenを要求して固定の`omk-export-usb`コマンドで書き出しを開始します。確認後にUSBが交換された場合は拒否します。CSV/ZIP生成とmount権限の詳細は[data-exporter README](../data-exporter/README.md)を参照してください。
+- `GET /api/export/usb/status`はUSBとジョブの状態、媒体のidentity token、次の書き出し用の`request_id`を返します。Dashboardは`POST /api/export/usb`でtokenと受付番号を送り、固定の`omk-export-usb`を起動します。受付番号は発行から30秒で失効し、状態応答の`closed_through`以下の番号で新たに開始することはできません。応答が途絶えた場合は再送せず、ジョブの受付番号と`closed_through`を照合します。
+- 同じ媒体の未マウントを確認できなくなると成功表示を破棄します。取り外し失敗の警告は一時的な状態取得エラーをまたいで保持します。CSV/ZIP生成とmount権限の詳細は[data-exporter README](../data-exporter/README.md)を参照してください。
 
 `status.json`は`starting`、`adapter_missing`、`adapter_initializing`、`scanning`、`authenticating`、`connected`、`scan_error`、`authentication_error`、`connection_error`、`retry_wait`、`status_unavailable`、`stopped`をDashboardへ中継します。ID、パスワード、内部例外全文は状態ファイル・API・ログへ出力しません。
+
+電源操作の`accepted: true`はsystemctlが要求を受け付けたことを示します。コマンドの終了待ちがタイムアウトした場合はHTTP 504（`power_result_unknown`）を返します。
 
 sudoersで許可するのは、固定された`systemctl restart omk-broute-meter.service`、`systemctl is-active omk-broute-meter.service`、`systemctl reboot`、`systemctl poweroff`、および`omk-ap`のPSKだけを読む固定`nmcli`呼出しです。APIからコマンドやunit名を受け取らず、`shell=True`も使用しません。
 

@@ -1,5 +1,6 @@
 """HTTP entry point for the OMK touch display dashboard."""
 
+import hashlib
 import os
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,7 +12,7 @@ from urllib.parse import urlencode
 import httpx
 import qrcode
 import qrcode.image.svg
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -22,12 +23,12 @@ from app.data.display_repository import DisplayRepository
 from app.data.settings_repository import DashboardSettings, DisplayBlock, SettingsError, SettingsRepository, default_layout_pattern, item_limit
 from app.display_items import DisplayItem, catalog_items_with_latest, display_candidates, display_item_migrations, selected_blocks
 from app.recommendations import BROUTE_GROUP, clock_item_ids, recommended_blocks
-from app.view_models import FreshnessStatus, format_timestamp_seconds, worst_freshness
+from app.view_models import FreshnessStatus, daily_energy_reading, format_timestamp_seconds, worst_freshness
 from app.view_models import get_display_view_model
 from app.demo import demo_candidates, demo_custom_preset
 
 APP_DIR = Path(__file__).parent
-_DERIVED_ENERGY_CACHE: tuple[datetime, list[DisplayItem]] | None = None
+_DERIVED_ENERGY_CACHE: tuple[datetime, EnergyTotals] | None = None
 JST = ZoneInfo("Asia/Tokyo")
 
 app = FastAPI(title="OMK Dashboard")
@@ -123,18 +124,29 @@ def _dashboard_candidates(now: datetime | None = None) -> list[DisplayItem]:
     now = (now or datetime.now(JST)).astimezone(JST)
     global _DERIVED_ENERGY_CACHE
     candidates = display_candidates(get_display_repository(), now)
-    if _DERIVED_ENERGY_CACHE is not None and (now - _DERIVED_ENERGY_CACHE[0]).total_seconds() < 60:
-        return candidates + _DERIVED_ENERGY_CACHE[1]
-    try:
-        totals = get_parquet_repository().today_energy_totals(now.date())
-        derived = [
-            DisplayItem(item_id, label, "パワコン", "derived:broute_interval_energy", "broute-derived", metric, "number", "kWh", "電力", role, True, now.isoformat() if value is not None else "", f"{value:.1f}" if value is not None else "--", "normal" if value is not None else "unavailable", short_label=short)
-            for item_id, label, short, metric, role, value in (("derived:energy:today_import_kwh", "パワコン 本日の買電量", "本日の買電量", "today_import_kwh", "today_import_energy", totals.import_energy_kwh), ("derived:energy:today_export_kwh", "パワコン 本日の売電量", "本日の売電量", "today_export_kwh", "today_export_energy", totals.export_energy_kwh))
-        ]
-    except (OSError, ValueError):
-        derived = [DisplayItem(item_id, label, "パワコン", "derived:broute_interval_energy", "broute-derived", item_id.rsplit(":", 1)[-1], "number", "kWh", "電力", role, True, "", "--", "unavailable", short_label=short) for item_id, label, short, role in (("derived:energy:today_import_kwh", "パワコン 本日の買電量", "本日の買電量", "today_import_energy"), ("derived:energy:today_export_kwh", "パワコン 本日の売電量", "本日の売電量", "today_export_energy"))]
-    _DERIVED_ENERGY_CACHE = (now, derived)
-    return candidates + derived
+    cached = _DERIVED_ENERGY_CACHE
+    if cached and cached[0].date() == now.date() and 0 <= (now - cached[0]).total_seconds() < 60:
+        totals = cached[1]
+    else:
+        try:
+            totals = get_parquet_repository().today_energy_totals(now.date())
+        except (OSError, ValueError):
+            totals = EnergyTotals(None, None)
+        _DERIVED_ENERGY_CACHE = (now, totals)
+
+    # Cache only the observations. Freshness may change inside the cache window.
+    for direction, label, value, end_at in (
+        ("import", "本日の買電量", totals.import_energy_kwh, totals.import_end_at),
+        ("export", "本日の売電量", totals.export_energy_kwh, totals.export_end_at),
+    ):
+        field = f"today_{direction}_kwh"
+        reading, freshness = daily_energy_reading(direction, value, end_at, now)
+        candidates.append(DisplayItem(
+            f"derived:energy:{field}", f"パワコン {label}", "パワコン", "derived:broute_interval_energy",
+            "broute-derived", field, "number", "kWh", "電力", f"today_{direction}_energy", True,
+            end_at.astimezone(JST).isoformat() if end_at else "", reading, freshness.value, short_label=label,
+        ))
+    return candidates
 
 
 def _settings_for(candidates: list[DisplayItem]):
@@ -322,11 +334,14 @@ async def _system_manager_request(method: str, path: str, body: dict | None = No
     """Proxy management requests without exposing the host API token to browsers."""
     if not SYSTEM_MANAGER_TOKEN:
         raise HTTPException(503, "システム管理サービスの認証設定がありません")
+    power_request = path in {"/api/system/reboot", "/api/system/shutdown"}
     try:
         # system-manager can legitimately wait for its bounded 45-second
         # systemctl operation. Keep this longer than that bound so a working
         # host service is not mislabeled as unreachable by the proxy.
-        async with httpx.AsyncClient(timeout=90) as client:
+        # Report a failed local connection before the browser stops waiting.
+        timeout = httpx.Timeout(90, connect=5) if power_request else 90
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.request(
                 method,
                 f"{SYSTEM_MANAGER_URL}{path}",
@@ -342,6 +357,11 @@ async def _system_manager_request(method: str, path: str, body: dict | None = No
             raise HTTPException(response.status_code, detail)
         return payload
     except httpx.RequestError as error:
+        if power_request and not isinstance(
+            error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+        ):
+            # The host may have accepted the command before the connection closed.
+            raise HTTPException(504, {"code": "power_result_unknown"}) from error
         raise HTTPException(503, "システム管理サービスに接続できません") from error
 
 
@@ -584,6 +604,13 @@ async def update_dashboard_demo(request: Request) -> dict:
     return {**updated.as_dict(), "capacity": 6}
 
 @app.get("/health")
-async def health() -> dict[str, str]:
-    """Return a minimal liveness response."""
+async def health(response: Response) -> dict[str, str]:
+    """Keep liveness independent of whether the host boot marker is readable."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_bytes().strip()
+    except OSError:
+        boot = b""
+    if boot:
+        response.headers["X-OMK-Boot"] = hashlib.sha256(b"omk-dashboard:" + boot).hexdigest()
     return {"status": "ok"}

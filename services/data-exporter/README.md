@@ -15,7 +15,9 @@ omk-export --from 2026-08-01 --to 2026-08-31
 
 ## USBメモリへ安全に書き出す
 
-`setup-data-exporter.sh`導入後、対応USBを1台だけ接続して実行します。対象はFAT32 (vfat) とexFATです。確認したUSBの安定した識別情報をmount前・書き込み前・unmount前にも再確認するため、途中で別のUSBへ交換された場合は書き込みません。未mount時は`/run/omk-export-usb`へmountし、Desktop等がすでにmountしている場合は検出したそのmount pointの`/OMK/`へZIPを生成します。いずれもsync後にdeviceをunmountし、安全に取り外せる状態にします。
+[推奨環境のRaspberry Pi OS Trixie](../../docs/user/gateway-setup.md#1-raspberry-pi-imagerでosを書き込む)に含まれる、`DISK-SEQ`列に対応した`lsblk`が必要です。
+
+`setup-data-exporter.sh`導入後、対応USBを1台だけ接続して実行します。対象はFAT32 (vfat) とexFATです。媒体の識別情報とLinuxの接続ごとの番号（`lsblk`の`DISK-SEQ`）から作るtokenを、mount前・書き込み前・unmount前に照合します。再挿入すると同じ媒体でもtokenが変わります。識別できない場合や、同じUSBメモリの別の領域が使用中の場合は書き出しを開始しません。未mount時は`/run/omk-export-usb`へmountし、Desktop等がすでにmountしている場合は検出したそのmount pointの`/OMK/`へZIPを生成します。いずれもsync後にdeviceをunmountします。
 
 ```bash
 omk-export-usb --status
@@ -28,4 +30,4 @@ omk-export-usb --from 2026-08-30 --to 2026-09-01
 
 Dashboard管理メニューの「データ書き出し」からも利用できます。GUIはこのserviceと同じengineを使用するため、CSV/ZIP生成ロジックを重複実装していません。Dashboardからの出力先はUSBメモリのみです。
 
-運用上、root helperは固定の`mount`と`unmount`だけを受け付け、呼出し側のUSB identity tokenをhost側で再検出した媒体と照合します。system-managerのmount namespace sandboxと分離したままhost側USBを操作するため、helperはPID 1のmount namespaceへ`nsenter`して`lsblk`、`systemd-mount`、`systemd-umount`を実行します。未mount時の固定mount pointは`/run/omk-export-usb`で、既存automountがあればそのmount pointを利用します。書き出し後はsyncしてunmountし、unmount完了の確認は短時間retryします。
+運用上、root helperは固定の`mount`と`unmount`だけを受け付け、呼出し側のUSB identity tokenをhost側で再検出した媒体と照合します。system-managerのmount namespace sandboxと分離したままhost側USBを操作するため、helperはPID 1のmount namespaceへ`nsenter`して`lsblk`、`systemd-mount`、`systemd-umount`を実行します。未mount時の固定mount pointは`/run/omk-export-usb`で、既存automountがあればそのmount pointを利用します。unmount後は状態の反映を短時間待ち、対象が1つでtokenが一致し、`available`かつ`unmounted`の場合だけ成功とします。ZIPの保存後に取り外し準備が失敗した場合は`unmount_failed`を返します。更新時は`setup-data-exporter.sh`でCLIとhelperを一緒に更新してください。

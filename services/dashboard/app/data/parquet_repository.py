@@ -43,6 +43,8 @@ class LatestIchijoPowerFlow:
 class EnergyTotals:
     import_energy_kwh: float | None
     export_energy_kwh: float | None
+    import_end_at: datetime | None = None
+    export_end_at: datetime | None = None
 
 
 class ParquetRepository:
@@ -125,8 +127,10 @@ class ParquetRepository:
             "broute_interval_energy",
             """
             SELECT
-                SUM(import_energy_kwh),
-                SUM(export_energy_kwh)
+                SUM(import_energy_kwh) FILTER (WHERE isfinite(import_energy_kwh)),
+                SUM(export_energy_kwh) FILTER (WHERE isfinite(export_energy_kwh)),
+                MAX(end_at) FILTER (WHERE isfinite(import_energy_kwh)),
+                MAX(end_at) FILTER (WHERE isfinite(export_energy_kwh))
             FROM read_parquet(?, hive_partitioning = true)
             WHERE CAST(end_at AT TIME ZONE 'Asia/Tokyo' AS DATE) = ?
             """,
@@ -134,7 +138,7 @@ class ParquetRepository:
         )
         if row is None:
             return EnergyTotals(None, None)
-        return EnergyTotals(_optional_float(row[0]), _optional_float(row[1]))
+        return EnergyTotals(_optional_float(row[0]), _optional_float(row[1]), row[2], row[3])
 
     def _one(self, dataset: str, query: str, parameters: list[object] | None = None) -> tuple | None:
         parquet_glob = self.data_root / dataset / "**" / "*.parquet"

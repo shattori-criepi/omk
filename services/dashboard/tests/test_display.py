@@ -646,6 +646,74 @@ def test_daily_energy_keeps_import_without_reverse_metering(tmp_path: Path, monk
     assert values["today_export_energy"] == "--"
 
 
+def test_daily_energy_uses_latest_valid_interval_per_direction(tmp_path, monkeypatch):
+    end = NOW.replace(second=0)
+    previous = end - timedelta(minutes=30)
+    _write_parquet(tmp_path, "broute_interval_energy",
+                   "end_at TIMESTAMPTZ, import_energy_kwh DOUBLE, export_energy_kwh DOUBLE",
+                   [(previous, 0.0, 0.2), (end, 0.0, None), (end + timedelta(minutes=30), None, float("nan"))])
+    monkeypatch.setattr(dashboard_main, "_DERIVED_ENERGY_CACHE", None)
+    monkeypatch.setenv("OMK_PROCESSED_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("OMK_LATEST_DATA_ROOT", str(tmp_path / "latest"))
+    def readings(minutes, seconds=0):
+        items = dashboard_main._dashboard_candidates(end + timedelta(minutes=minutes, seconds=seconds))
+        return [(item.value, item.freshness, item.last_received_at) for item in items]
+
+    # The cached sums stay the same as each freshness boundary is crossed.
+    assert readings(15) == [("0.0", "normal", end.isoformat()), ("0.2", "normal", previous.isoformat())]
+    assert readings(15, 1)[1] == ("0.2", "delayed", previous.isoformat())
+    assert readings(45)[0][1] == "normal"
+    assert readings(45, 1)[0] == ("0.0", "delayed", end.isoformat())
+    assert readings(60, 1)[1] == ("--", "unavailable", previous.isoformat())
+    assert readings(90)[0][1] == "delayed"
+    assert readings(90, 1)[0] == ("--", "unavailable", end.isoformat())
+    assert readings(100)[0] == ("--", "unavailable", end.isoformat())
+
+
+def test_daily_energy_cache_expires_at_jst_midnight(tmp_path, monkeypatch):
+    midnight = NOW.replace(hour=0, minute=0, second=0)
+    _write_parquet(tmp_path, "broute_interval_energy",
+                   "end_at TIMESTAMPTZ, import_energy_kwh DOUBLE, export_energy_kwh DOUBLE",
+                   [(midnight - timedelta(minutes=30), 0.5, 0.1), (midnight, 0.0, None)])
+    monkeypatch.setattr(dashboard_main, "_DERIVED_ENERGY_CACHE", None)
+    monkeypatch.setenv("OMK_PROCESSED_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("OMK_LATEST_DATA_ROOT", str(tmp_path / "latest"))
+    assert [i.value for i in dashboard_main._dashboard_candidates(midnight - timedelta(seconds=1))] == ["0.5", "0.1"]
+    items = dashboard_main._dashboard_candidates(midnight.astimezone(ZoneInfo("UTC")))
+    assert [(i.value, i.last_received_at) for i in items] == [("0.0", midnight.isoformat()), ("--", "")]
+    empty = dashboard_main._dashboard_candidates(midnight + timedelta(days=1))
+    assert all((i.value, i.freshness, i.last_received_at) == ("--", "unavailable", "") for i in empty)
+
+
+def test_daily_energy_only_custom_display_uses_end_at(tmp_path, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    end = NOW.replace(second=0) - timedelta(minutes=60)
+    _write_parquet(tmp_path, "broute_interval_energy",
+                   "end_at TIMESTAMPTZ, import_energy_kwh DOUBLE, export_energy_kwh DOUBLE", [(end, 1.2, None)])
+    monkeypatch.setattr(dashboard_main, "datetime", Clock)
+    monkeypatch.setattr(dashboard_main, "_DERIVED_ENERGY_CACHE", None)
+    monkeypatch.setenv("OMK_PROCESSED_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("OMK_LATEST_DATA_ROOT", str(tmp_path / "latest"))
+    item = "derived:energy:today_import_kwh"
+    response = client.put("/api/admin/dashboard-settings", json=_block_payload(
+        {"block_id": "daily", "group": "パワコン", "title": "本日の買電量", "size": "small",
+         "primary_item_id": item, "item_ids": [item]}))
+    assert response.status_code == 200
+    snapshot = client.get("/api/display").json()
+    assert snapshot["updated_at_iso"] == end.isoformat()
+    assert snapshot["updated_at"] == "2026-07-30 11:00:00"
+    assert snapshot["freshness"] == "delayed" and snapshot["blocks"][0]["primary"]["value"] == "1.2"
+    assert snapshot["updated_at"] in client.get("/display").text
+    fixed = get_display_view_model(LatestRepository(tmp_path / "latest"), ParquetRepository(tmp_path), now=NOW)
+    assert fixed.updated_at_iso == end.isoformat() and fixed.freshness == "delayed"
+    later = get_display_view_model(LatestRepository(tmp_path / "latest"), ParquetRepository(tmp_path), now=NOW + timedelta(hours=1))
+    assert later.purchased_today_kwh == "--" and later.freshness == "unavailable"
+
+
 def test_view_model_displays_missing_today_energy_totals_as_dash(tmp_path: Path) -> None:
     latest_root = tmp_path / "latest"
     _write_instantaneous_data(latest_root)
@@ -1217,6 +1285,23 @@ def test_health_returns_ok() -> None:
     assert response.json() == {"status": "ok"}
 
 
+def test_health_boot_marker_changes_only_on_new_boot(monkeypatch):
+    boot = b"first"
+    def read_boot(path):
+        assert str(path) == "/proc/sys/kernel/random/boot_id"
+        if not boot:
+            raise OSError()
+        return boot
+
+    monkeypatch.setattr(Path, "read_bytes", read_boot)
+    first = client.get("/health").headers["X-OMK-Boot"]
+    assert first != "first" and client.get("/health").headers["X-OMK-Boot"] == first
+    boot = b"second"
+    assert client.get("/health").headers["X-OMK-Boot"] != first
+    boot = None
+    assert "X-OMK-Boot" not in client.get("/health").headers
+
+
 def test_root_redirects_to_dashboard_display() -> None:
     redirect = client.get("/", follow_redirects=False)
 
@@ -1441,7 +1526,7 @@ def test_derived_daily_energy_candidates_reuse_legacy_totals_and_cache(monkeypat
         calls = 0
         def today_energy_totals(self, _today):
             self.calls += 1
-            return dashboard_main.EnergyTotals(1.2, 3.4)
+            return dashboard_main.EnergyTotals(1.2, 3.4, NOW, NOW)
     fake = FakeParquet()
     monkeypatch.setattr(dashboard_main, "_DERIVED_ENERGY_CACHE", None)
     monkeypatch.setattr(dashboard_main, "display_candidates", lambda *_args, **_kwargs: [])
@@ -2100,6 +2185,30 @@ def test_system_power_proxy_uses_fixed_upstream_endpoint(
     assert response.json() == {"accepted": True}
 
 
+@pytest.mark.parametrize("action", ["reboot", "shutdown"])
+@pytest.mark.parametrize(("failure", "status"), [
+    (None, 503), ("ConnectTimeout", 503), ("ConnectError", 503),
+    ("ReadTimeout", 504), ("RemoteProtocolError", 504),
+])
+def test_power_proxy_distinguishes_rejection_from_lost_reply(monkeypatch, action, failure, status):
+    calls = []
+
+    async def request(self, method, url, **kwargs):
+        calls.append(method)
+        assert self.timeout.connect == 5 and self.timeout.read > 45
+        assert kwargs["headers"]["Authorization"] == "Bearer token-canary"
+        raise getattr(dashboard_main.httpx, failure)("disconnected")
+
+    monkeypatch.setattr(dashboard_main, "SYSTEM_MANAGER_TOKEN", "token-canary" if failure else None)
+    monkeypatch.setattr(dashboard_main.httpx.AsyncClient, "request", request)
+    response = client.post(f"/api/admin/system/{action}")
+    assert response.status_code == status
+    assert "token-canary" not in response.text
+    assert calls == (["POST"] if failure else [])
+    if status == 504:
+        assert response.json()["detail"]["code"] == "power_result_unknown"
+
+
 @pytest.mark.parametrize("status_code", [401, 403, 400])
 def test_broute_proxy_propagates_system_manager_errors(monkeypatch: pytest.MonkeyPatch, status_code: int) -> None:
     async def failed_request(*_: object, **__: object) -> dict:
@@ -2249,36 +2358,104 @@ const fs = require("fs"), vm = require("vm");
 const elements = {};
 function element() { return { textContent: "", disabled: false, listeners: {}, open: false, addEventListener(type, listener) { this.listeners[type] = listener; }, showModal() { this.open = true; }, close() { this.open = false; } }; }
 for (const selector of ["#system-reboot", "#system-shutdown", "#system-message", "#system-confirm", "#system-confirm-message", "#system-confirm-cancel", "#system-confirm-execute"]) elements[selector] = element();
-const requests = []; let return503 = false;
+const assert = require("node:assert/strict");
+const requests = [], timers = [], redirects = [];
+let result, marker, now = 0;
+Date.now = () => now;
 global.document = {querySelector: (selector) => elements[selector]};
-global.window = {setTimeout() {}, location: {assign() {}}};
-global.fetch = async (url, options) => { requests.push({url, options}); return {ok: !return503, status: return503 ? 503 : 200, json: async () => return503 ? {detail: "システム管理サービスに接続できません"} : {accepted: true}}; };
+global.window = {
+  setTimeout(callback, ms) {timers.push({callback, ms});},
+  location: {assign(path) {redirects.push(path);}},
+};
+global.fetch = async (url, options) => {
+  if (url === "/health") {
+    assert.equal(options.cache, "no-store");
+    if (marker === "offline") throw new TypeError("offline");
+    return {ok: true, headers: {get: key => key === "X-OMK-Boot" ? marker : null}};
+  }
+  requests.push({url, options});
+  if (result === "disconnect") throw new TypeError("disconnected");
+  return {ok: result === 200, status: result, json: async () =>
+    result === 200 ? {accepted:true} : {detail:"システム管理サービスに接続できません"}};
+};
 vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
+const click = name => elements["#system-" + name].listeners.click();
+const read = () => elements["#system-message"].textContent;
+function busy(expected) {
+  for (const key of ["reboot", "shutdown", "confirm-execute"]) assert.equal(elements["#system-" + key].disabled, expected);
+}
+async function tick() {
+  const timer = timers.shift();
+  now += timer.ms;
+  await timer.callback();
+}
+async function run(name, reply) {
+  result = reply;
+  const count = requests.length;
+  click(name);
+  assert.ok(elements["#system-confirm"].open);
+  assert.match(elements["#system-confirm-message"].textContent, name === "reboot" ? /再起動/ : /電源を入れ直すまで/);
+  await click("confirm-execute");
+  assert.equal(requests.length, count + 1);
+  assert.equal(requests.at(-1).url, "/api/admin/system/" + name);
+  assert.equal(requests.at(-1).options.method, "POST");
+}
 (async () => {
-  elements["#system-reboot"].listeners.click();
-  const rebootConfirmation = elements["#system-confirm"].open && elements["#system-confirm-message"].textContent === "OMKを再起動しますか？";
-  elements["#system-confirm-cancel"].listeners.click();
-  const cancelDoesNotRequest = requests.length === 0 && !elements["#system-confirm"].open;
-  elements["#system-shutdown"].listeners.click();
-  const shutdownConfirmation = elements["#system-confirm-message"].textContent.includes("電源を入れ直すまで利用できません");
-  await elements["#system-confirm-execute"].listeners.click();
-  const shutdownRequested = requests.length === 1 && requests[0].url === "/api/admin/system/shutdown" && requests[0].options.method === "POST" && elements["#system-message"].textContent === "OMKをシャットダウンしています…";
-  elements["#system-reboot"].listeners.click(); return503 = true;
-  await elements["#system-confirm-execute"].listeners.click();
-  const interruptedRebootIsNotError = elements["#system-message"].textContent === "OMKを再起動しています…";
-  console.log(JSON.stringify({rebootConfirmation, cancelDoesNotRequest, shutdownConfirmation, shutdownRequested, interruptedRebootIsNotError}));
-})();
+  click("reboot");
+  click("confirm-cancel");
+  assert.equal(requests.length, 0);
+  assert.ok(!elements["#system-confirm"].open);
+  marker = "before";
+  for (const name of ["reboot","shutdown"]) {
+    await run(name, 503);
+    busy(false);
+    assert.match(read(), /接続できません/);
+    assert.equal(timers.length, 0);
+  }
+  await run("shutdown", 200);
+  busy(true);
+  assert.match(read(), /シャットダウンしています/);
+  await tick();
+  busy(false);
+  assert.match(read(), /受け付けました/);
+  await run("shutdown", "disconnect");
+  assert.match(read(), /受付を確認できません/);
+  await tick();
+  busy(false);
+  assert.match(read(), /停止を確認できません/);
+  for (const reply of [200, 504, "disconnect"]) {
+    await run("reboot", reply);
+    busy(true);
+    if (reply !== 200) assert.match(read(), /受付を確認できません/);
+    await tick();
+    now += 120000;
+    await tick();
+    assert.match(read(), /再起動を確認できません/);
+    busy(false);
+    assert.deepEqual(redirects, []);
+  }
+  marker = null;
+  await run("reboot", 200);
+  marker = "before";
+  now += 120000;
+  await tick();
+  busy(false);
+  assert.deepEqual(redirects, []);
+  await run("reboot", 200);
+  await tick();
+  marker = "offline";
+  await tick();
+  marker = "before";
+  await tick();
+  assert.deepEqual(redirects, []);
+  marker = "after";
+  await tick();
+  assert.deepEqual(redirects, ["/display"]);
+  assert.equal(requests.length, 9);
+  assert.equal(timers.length, 0);
+})().catch(error => {console.error(error); process.exitCode = 1;});
 '''
-    completed = subprocess.run(
-        ["node", "-e", harness, str(javascript_path)], check=True, capture_output=True, text=True
-    )
-    assert json.loads(completed.stdout) == {
-        "rebootConfirmation": True,
-        "cancelDoesNotRequest": True,
-        "shutdownConfirmation": True,
-        "shutdownRequested": True,
-        "interruptedRebootIsNotError": True,
-    }
+    subprocess.run(["node", "-e", harness, str(javascript_path)], check=True, timeout=10)
 
 
 def test_admin_menu_has_only_available_management_functions() -> None:

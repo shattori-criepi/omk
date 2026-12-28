@@ -49,7 +49,7 @@ class UsbStatus:
     label: str | None = None
     size: str | int | None = None
     free_space: int | None = None
-    mount_state: str = "unmounted"
+    mount_state: str = "unknown"
     mount_point: str | None = None
     identity: str | None = None
 
@@ -65,12 +65,17 @@ class UsbLocator:
 
     def status(self) -> UsbStatus:
         result = self._runner(
-            ["lsblk", "--json", "--bytes", "-o", "NAME,PATH,TYPE,TRAN,FSTYPE,LABEL,SIZE,MOUNTPOINT,SERIAL,WWN,UUID,PARTUUID"],
+            ["lsblk", "--json", "--bytes", "-o", "NAME,PATH,TYPE,TRAN,FSTYPE,LABEL,SIZE,MOUNTPOINT,SERIAL,WWN,UUID,PARTUUID,DISK-SEQ"],
             check=False, capture_output=True, text=True,
         )
         if result.returncode != 0:
             raise UsbExportError("lsblk_failed", result.stderr.strip() or "lsblk failed")
-        nodes = json.loads(result.stdout).get("blockdevices", [])
+        try:
+            nodes = json.loads(result.stdout)["blockdevices"]
+        except (ValueError, TypeError, KeyError) as error:
+            raise UsbExportError("lsblk_failed") from error
+        if not isinstance(nodes, list):
+            raise UsbExportError("lsblk_failed")
         supported_count = _supported_usb_filesystem_count(nodes)
         if supported_count > 1:
             return UsbStatus("ambiguous")
@@ -82,6 +87,11 @@ class UsbLocator:
         if len(candidates) > 1:
             return UsbStatus("ambiguous")
         candidate = candidates[0]
+        # A second, unsupported partition can still be in use on this disk.
+        if any(
+            _supported_usb_filesystem_count([disk]) and _has_other_mount(disk, candidate.device) for disk in nodes
+        ):
+            return UsbStatus("in_use")
         free_space = None
         mount_state = "mounted" if candidate.mount_point else "unmounted"
         if candidate.mount_point:
@@ -104,24 +114,35 @@ class UsbLocator:
         return UsbDevice(status.device, status.filesystem, status.label, status.size, mount_point, status.identity)
 
 
+def _has_other_mount(node: dict[str, object], target: str) -> bool:
+    if node.get("path") != target and node.get("mountpoint"):
+        return True
+    children = node.get("children")
+    return isinstance(children, list) and any(_has_other_mount(child, target) for child in children)
+
+
 def _usb_candidates(nodes: list[dict[str, object]], inherited_transport: str | None = None,
-                    parent_serial: str | None = None, parent_wwn: str | None = None) -> list[UsbDevice]:
+                    parent_serial: str | None = None, parent_wwn: str | None = None, parent_seq: str = "") -> list[UsbDevice]:
     candidates: list[UsbDevice] = []
     for node in nodes:
         transport = str(node.get("tran") or inherited_transport or "")
         serial = _optional_string(node.get("serial")) or parent_serial
         wwn = _optional_string(node.get("wwn")) or parent_wwn
+        disk_seq = str(node.get("disk-seq") or parent_seq)
         path = node.get("path")
         filesystem = str(node.get("fstype") or "").lower()
         mount = node.get("mountpoint")
-        if transport == "usb" and filesystem in USB_FILESYSTEMS and isinstance(path, str) and mount != "/":
-            identity = _identity_token(serial, wwn, _optional_string(node.get("uuid")), _optional_string(node.get("partuuid")))
+        mount_known = "mountpoint" in node and (mount is None or (
+            isinstance(mount, str) and mount.startswith("/") and mount != "/"
+        ))
+        if transport == "usb" and filesystem in USB_FILESYSTEMS and isinstance(path, str) and mount_known:
+            identity = _identity_token(serial, wwn, _optional_string(node.get("uuid")), _optional_string(node.get("partuuid")), disk_seq)
             if identity:
                 candidates.append(UsbDevice(path, filesystem, _optional_string(node.get("label")), node.get("size"),
                                             Path(mount) if isinstance(mount, str) and mount else None, identity))
         children = node.get("children")
         if isinstance(children, list):
-            candidates.extend(_usb_candidates(children, transport, serial, wwn))
+            candidates.extend(_usb_candidates(children, transport, serial, wwn, disk_seq))
     return candidates
 
 
@@ -153,11 +174,13 @@ def _optional_string(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _identity_token(serial: str | None, wwn: str | None, uuid: str | None, partuuid: str | None) -> str | None:
-    """Return an opaque token from stable block identities, never from paths or labels."""
+def _identity_token(serial: str | None, wwn: str | None, uuid: str | None, partuuid: str | None, disk_seq: str) -> str | None:
+    """Bind a stable block identity to this attachment, including after rapid reinsertion."""
     attributes = (("serial", serial), ("wwn", wwn), ("uuid", uuid), ("partuuid", partuuid))
     canonical = "|".join(f"{name}={value}" for name, value in attributes if value)
-    return hashlib.sha256(canonical.encode()).hexdigest() if canonical else None
+    if not canonical or not disk_seq.isdecimal() or int(disk_seq) == 0:
+        return None
+    return hashlib.sha256(f"{canonical}|diskseq={disk_seq}".encode()).hexdigest()
 
 
 class UsbExportService:
@@ -231,16 +254,24 @@ class UsbExportService:
         except Exception as error:
             LOGGER.warning("USB export unmount helper failed")
             raise UsbExportError("unmount_failed", str(error)) from error
-        if not self._wait_for_unmount():
-            LOGGER.warning("USB remained mounted after unmount verification")
+        if not self._wait_for_unmount(identity):
+            LOGGER.warning("Could not verify unmount of the exported USB device")
             raise UsbExportError("unmount_failed")
         return result
 
-    def _wait_for_unmount(self) -> bool:
+    def _wait_for_unmount(self, identity: str) -> bool:
         """Absorb the short lsblk/systemd state propagation delay after unmount."""
         for attempt in range(UNMOUNT_VERIFICATION_ATTEMPTS):
-            if self._locator.status().state != "mounted":
+            try:
+                status = self._locator.status()
+            except (UsbExportError, OSError, subprocess.SubprocessError, ValueError):
+                return False
+            if status.identity != identity:
+                return False
+            if status.state == "available" and status.mount_state == "unmounted" and not status.mount_point:
                 return True
+            if status.state != "mounted":
+                return False
             if attempt + 1 < UNMOUNT_VERIFICATION_ATTEMPTS:
                 self._sleep(UNMOUNT_VERIFICATION_INTERVAL_SECONDS)
         return False

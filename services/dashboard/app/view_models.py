@@ -11,6 +11,7 @@ from app.data.parquet_repository import (
     ParquetRepository,
 )
 from app.data.latest_repository import LatestRepository
+from app.metric_definitions import definition_for
 from app.data.parquet_repository import LatestIchijoPowerFlow
 
 JST = ZoneInfo("Asia/Tokyo")
@@ -100,6 +101,8 @@ def get_display_view_model(
     ichijo = latest_repository.latest_ichijo_power_flow()
     totals = parquet_repository.today_energy_totals(current_time.date())
 
+    purchased, import_freshness = daily_energy_reading("import", totals.import_energy_kwh, totals.import_end_at, current_time)
+    sold, export_freshness = daily_energy_reading("export", totals.export_energy_kwh, totals.export_end_at, current_time)
     power_freshness = freshness_for(power.measured_at if power else None, current_time)
     sen66_freshness = freshness_for(sen66.measured_at if sen66 else None, current_time)
     ichijo_freshness = (
@@ -138,6 +141,15 @@ def get_display_view_model(
         sen66.measured_at if sen66 else None,
     )
 
+    freshness = worst_freshness(displayed_power_freshness, sen66_freshness)
+    if updated_at is None:
+        daily = [(end, status) for end, status in (
+            (totals.import_end_at, import_freshness), (totals.export_end_at, export_freshness)
+        ) if end is not None]
+        if daily:
+            updated_at = _as_jst(max(end for end, _ in daily))
+            freshness = worst_freshness(*(status for _, status in daily))
+
     battery_label, battery_power = format_battery_power(active_ichijo)
     grid_label, grid_power, grid_direction = format_grid_flow(active_ichijo)
 
@@ -160,8 +172,8 @@ def get_display_view_model(
         grid_flow_label=grid_label,
         grid_flow_kw=grid_power,
         grid_flow=grid_direction,
-        purchased_today_kwh=format_optional(totals.import_energy_kwh, 1),
-        sold_today_kwh=format_optional(totals.export_energy_kwh, 1),
+        purchased_today_kwh=purchased,
+        sold_today_kwh=sold,
         temperature_c=format_for_freshness(
             sen66.temperature_c if sen66 else None, 1, sen66_freshness
         ),
@@ -175,13 +187,17 @@ def get_display_view_model(
         voc_index=format_for_freshness(sen66.voc_index if sen66 else None, 0, sen66_freshness),
         updated_at=updated_at.strftime("%Y/%m/%d %H:%M:%S") if updated_at else "--",
         updated_at_iso=updated_at.isoformat() if updated_at else "",
-        freshness=worst_freshness(
-            displayed_power_freshness,
-            sen66_freshness,
-        ),
+        freshness=freshness,
         power_freshness=displayed_power_freshness,
         sen66_freshness=sen66_freshness,
     )
+
+
+def daily_energy_reading(direction: str, value: float | None, end_at: datetime | None,
+                         now: datetime) -> tuple[str, FreshnessStatus]:
+    interval = definition_for(f"{direction}_energy_kwh").expected_update_interval_seconds
+    status = freshness_for(end_at, now, interval)
+    return ("--" if status == FreshnessStatus.UNAVAILABLE else format_optional(value, 1)), status
 
 
 def freshness_for(measured_at: datetime | None, now: datetime, expected_update_interval_seconds: int | None = None) -> FreshnessStatus:

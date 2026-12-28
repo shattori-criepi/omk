@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import subprocess
 import json
 import threading
 import time
@@ -89,13 +90,13 @@ def test_token_is_required_and_checked(tmp_path: Path) -> None:
 def test_usb_export_requires_the_status_identity(tmp_path: Path) -> None:
     class UsbExportStub:
         def __init__(self) -> None:
-            self.job = type("Job", (), {"public": lambda _: {"state": "idle"}})()
             self.started: list[tuple[str, str, list[str], str]] = []
 
-        def status(self) -> dict[str, str]:
-            return {"state": "available", "identity": "a" * 64}
+        def snapshot(self) -> dict:
+            return {"usb": {"state": "available", "identity": "a" * 64}, "export": {"state": "idle"}}
 
-        def start(self, from_date: str, to_date: str, datasets: list[str], identity: str) -> bool:
+        def start(self, from_date: str, to_date: str, datasets: list[str], identity: str, request_id: int | None) -> bool:
+            assert request_id is None  # Existing callers can still send just the identity.
             if identity != "a" * 64:
                 raise ValueError("usb_changed")
             self.started.append((from_date, to_date, datasets, identity))
@@ -114,6 +115,23 @@ def test_usb_export_requires_the_status_identity(tmp_path: Path) -> None:
     assert status.json()["usb"]["identity"] == "a" * 64
     assert changed.status_code == 409 and changed.json()["detail"] == "usb_changed"
     assert accepted.status_code == 202 and stub.started[-1][-1] == "a" * 64
+
+
+def test_usb_export_correlates_status_and_rejects_reused_request(tmp_path, monkeypatch):
+    with client_for(tmp_path) as client:
+        controller = client.app.state.usb_export
+        usb = {"state": "available", "identity": "a" * 64, "mount_state": "unmounted"}
+        monkeypatch.setattr(controller, "status", lambda: usb)
+        monkeypatch.setattr(controller, "_run", lambda *_: None)
+        path = "/api/export/usb"
+        request_id = client.get(path + "/status", headers=headers()).json()["request_id"]
+        body = {"from": "2026-08-01", "to": "2026-08-01", "datasets": ["sen66"],
+                "expected_identity": usb["identity"], "request_id": request_id}
+        assert client.post(path, headers=headers(), json=body).status_code == 202
+        status = client.get(path + "/status", headers=headers()).json()
+        assert status["export"]["request_id"] == request_id <= status["closed_through"]
+        repeated = client.post(path, headers=headers(), json=body)
+        assert repeated.status_code == 409 and repeated.json()["detail"] == "request_expired"
 
 
 def test_access_point_apis_require_token_and_only_return_password_on_reveal(
@@ -276,6 +294,22 @@ def test_host_power_api_reports_systemctl_failure(tmp_path: Path, path: str, cod
 
     assert response.status_code == 502
     assert response.json() == {"detail": {"code": code}}
+
+
+@pytest.mark.parametrize("action", ["reboot", "shutdown"])
+def test_host_power_timeout_is_indeterminate(tmp_path, action):
+    class TimedOut(PowerController):
+        def _run(self, operation):
+            self.calls.append(operation)
+            raise subprocess.TimeoutExpired("mock", 45)
+
+    with client_for(tmp_path) as client:
+        controller = TimedOut()
+        client.app.state.controller = controller
+        response = client.post(f"/api/system/{action}", headers=headers())
+    assert controller.calls == [action]
+    assert response.status_code == 504
+    assert response.json()["detail"]["code"] == "power_result_unknown"
 
 
 def test_update_returns_no_password_or_raw_id_and_logs_no_secret(tmp_path: Path, caplog) -> None:

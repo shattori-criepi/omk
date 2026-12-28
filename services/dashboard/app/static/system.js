@@ -6,11 +6,86 @@ const actions = {
   shutdown: {path: "/system/shutdown", confirm: "OMKをシャットダウンします。\nシャットダウン後は電源を入れ直すまで利用できません。\n実行しますか？", progress: "OMKをシャットダウンしています…"},
 };
 
-async function api(path) { const response = await fetch(`/api/admin${path}`, {method: "POST", headers: {"Content-Type": "application/json"}}); if (!response.ok) { const data = await response.json().catch(() => ({})); const error = new Error(data.detail?.code || data.detail || "システム操作に失敗しました"); error.status = response.status; throw error; } return response.json().catch(() => ({accepted: true})); }
+async function bootMarker() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const response = await fetch("/health", {cache: "no-store", signal: controller.signal});
+    return response.ok ? response.headers.get("X-OMK-Boot") : null;
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function requestPower(action) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60000);
+  try {
+    const response = await fetch(`/api/admin${action.path}`, {
+      method: "POST", headers: {"Content-Type": "application/json"}, signal: controller.signal,
+    });
+    const data = await response.json().catch(() => null);
+    if (response.ok && data?.accepted === true) return "accepted";
+    if (data?.accepted === false || response.status === 503 || (response.status >= 400 && response.status < 500)
+        || ["system_reboot_failed", "system_shutdown_failed"].includes(data?.detail?.code)) {
+      message.textContent = response.status === 503 && typeof data?.detail === "string"
+        ? data.detail : "操作を実行できませんでした。設定を確認してください。";
+      return "rejected";
+    }
+  } catch (_) {
+    // A shutdown or reboot may interrupt the response after acceptance.
+  } finally {
+    clearTimeout(timer);
+  }
+  return "unknown";
+}
+
 function setBusy(busy) { rebootButton.disabled = busy; shutdownButton.disabled = busy; executeButton.disabled = busy; }
 function openConfirmation(action) { requestedAction = action; confirmMessage.textContent = actions[action].confirm; confirmDialog.showModal(); }
-function reconnectAfterReboot(attempts = 0) { if (attempts >= 24) return; window.setTimeout(async () => { try { const response = await fetch("/health", {cache: "no-store"}); if (response.ok) { window.location.assign("/display"); return; } } catch (_) {} reconnectAfterReboot(attempts + 1); }, 5000); }
-async function executeAction() { if (!requestedAction) return; const action = actions[requestedAction]; confirmDialog.close(); setBusy(true); message.textContent = action.progress; try { await api(action.path); } catch (error) { if (error.status && error.status !== 503) { message.textContent = `操作を実行できませんでした: ${error.message}`; setBusy(false); return; } } if (requestedAction === "reboot") reconnectAfterReboot(); }
+
+function waitForReboot(previous, deadline) {
+  window.setTimeout(async () => {
+    const current = await bootMarker();
+    if (previous && current && current !== previous) {
+      window.location.assign("/display");
+    } else if (Date.now() >= deadline) {
+      message.textContent = "再起動を確認できません。再操作の前にGatewayの状態を確認してください。";
+      setBusy(false);
+    } else {
+      waitForReboot(previous, deadline);
+    }
+  }, 5000);
+}
+
+async function executeAction() {
+  if (!requestedAction || executeButton.disabled) return;
+  const name = requestedAction;
+  requestedAction = null;
+  const action = actions[name];
+  confirmDialog.close();
+  setBusy(true);
+  message.textContent = "操作を要求しています…";
+  const previous = name === "reboot" ? await bootMarker() : null;
+  const result = await requestPower(action);
+  if (result === "rejected") {
+    setBusy(false);
+    return;
+  }
+  message.textContent = result === "accepted" ? action.progress
+    : "受付を確認できません。操作が進んでいる可能性があります。しばらくお待ちください。";
+  if (name === "reboot") {
+    waitForReboot(previous, Date.now() + 120000);
+  } else {
+    window.setTimeout(() => {
+      message.textContent = result === "accepted"
+        ? "シャットダウンを受け付けました。電源を切る前にGatewayの停止を確認してください。"
+        : "停止を確認できません。再操作の前にGatewayの状態を確認してください。";
+      setBusy(false);
+    }, 120000);
+  }
+}
 
 rebootButton.addEventListener("click", () => openConfirmation("reboot"));
 shutdownButton.addEventListener("click", () => openConfirmation("shutdown"));

@@ -110,6 +110,7 @@ class UsbExportRequest(BaseModel):
     to: str
     datasets: list[str]
     expected_identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    request_id: int | None = Field(default=None, strict=True, gt=0, le=2**53 - 1)
 
     @classmethod
     def validate_request(cls, body: "UsbExportRequest") -> None:
@@ -290,7 +291,9 @@ def create_app(
             controller.reboot()
         except ServiceControlError as error:
             raise HTTPException(status_code=502, detail={"code": error.code}) from None
-        except (OSError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            raise HTTPException(status_code=504, detail={"code": "power_result_unknown"}) from None
+        except OSError:
             raise HTTPException(status_code=502, detail={"code": "system_reboot_failed"}) from None
         return {"accepted": True}
 
@@ -301,14 +304,16 @@ def create_app(
             controller.shutdown()
         except ServiceControlError as error:
             raise HTTPException(status_code=502, detail={"code": error.code}) from None
-        except (OSError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            raise HTTPException(status_code=504, detail={"code": "power_result_unknown"}) from None
+        except OSError:
             raise HTTPException(status_code=502, detail={"code": "system_shutdown_failed"}) from None
         return {"accepted": True}
 
     @app.get("/api/export/usb/status", dependencies=[Depends(authenticated)])
     def usb_export_status(request: Request) -> dict:
         controller: UsbExportController = request.app.state.usb_export
-        return {"usb": controller.status(), "export": controller.job.public()}
+        return controller.snapshot()
 
     @app.post("/api/export/usb", dependencies=[Depends(authenticated)], status_code=202)
     def start_usb_export(request: Request, body: UsbExportRequest) -> dict[str, bool]:
@@ -318,9 +323,10 @@ def create_app(
             raise HTTPException(400, detail=str(error)) from None
         controller: UsbExportController = request.app.state.usb_export
         try:
-            accepted = controller.start(body.from_, body.to, body.datasets, body.expected_identity)
-        except ValueError:
-            raise HTTPException(409, detail="usb_changed") from None
+            accepted = controller.start(body.from_, body.to, body.datasets, body.expected_identity, body.request_id)
+        except ValueError as error:
+            code = str(error)
+            raise HTTPException(409, detail=code if code in {"request_expired", "unmount_failed"} else "usb_changed") from None
         if not accepted:
             raise HTTPException(409, detail="export_running")
         return {"accepted": True}

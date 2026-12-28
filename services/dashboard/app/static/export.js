@@ -11,11 +11,14 @@ const DATASETS = {
 };
 
 const USB_MESSAGES = {
+  error: "USBメモリの状態を確認できません。取り外さないでください",
+  in_use: "USBメモリの別の領域が使用中です。取り外さないでください",
   not_present: "USBメモリが見つかりません",
   ambiguous: "USBメモリを1つだけ接続してください",
   unsupported_filesystem: "FAT32 または exFAT のUSBメモリを接続してください",
   identity_unavailable: "USBメモリを確認できません。別のUSBメモリを接続してください",
   usb_changed: "USBメモリが変更されました。接続を確認してもう一度実行してください",
+  request_expired: "USBメモリの状態を再確認してから、もう一度実行してください",
   mount_not_writable: "USBメモリへ書き込めません",
   busy: "USBメモリを使用できません",
   export_failed: "書き出しに失敗しました",
@@ -40,6 +43,11 @@ let calendarTarget;
 let calendarMonth;
 let lastUsb = { state: "not_present" };
 let lastExport = { state: "idle" };
+let refreshing = false;
+let submitting = false;
+let refreshVersion = 0;
+let nextRequestId = null;
+let submittedId = null;
 
 function jstParts(date = new Date()) {
   const formatter = new Intl.DateTimeFormat("en-CA", {
@@ -82,13 +90,17 @@ function renderDatasets() {
 }
 
 function renderUsbStatus(usb) {
-  const state = usb?.state || "not_present";
+  const state = usb?.state || "error";
   statusPanel.className = "export-panel export-status";
   statusTitle.textContent = "USBメモリ:";
   usbStatus.hidden = false;
   statusDetail.hidden = true;
   statusDetail.textContent = "";
   if (state === "available" || state === "mounted") {
+    if (!usb.identity) {
+      usbStatus.textContent = USB_MESSAGES.identity_unavailable;
+      return;
+    }
     const filesystem = usb.filesystem === "vfat" ? "FAT32" : usb.filesystem === "exfat" ? "exFAT" : "利用可能";
     usbStatus.textContent = `利用可能 / ${filesystem}`;
     return;
@@ -97,31 +109,34 @@ function renderUsbStatus(usb) {
 }
 
 function isUnmountBlocked(exportState, usb) {
-  return exportState?.error_code === "unmount_failed" && usb?.mount_state === "mounted";
+  return exportState?.error_code === "unmount_failed" && usb?.identity === exportState.identity
+    && !(usb?.state === "available" && usb.mount_state === "unmounted");
 }
 
 function renderExportState(exportState, usb) {
   const state = exportState?.state || "idle";
-  const staleUnmountFailure = exportState?.error_code === "unmount_failed" && !isUnmountBlocked(exportState, usb);
-  actionButton.textContent = state === "running" ? "書き出し中…" : "USBへ書き出す";
+  const sameDevice = usb?.identity && usb.identity === exportState?.identity;
+  const safe = sameDevice && usb.state === "available" && usb.mount_state === "unmounted";
+  actionButton.textContent = state === "pending" ? "受付確認中…" : state === "running" ? "書き出し中…" : "USBへ書き出す";
 
-  if (state === "idle" || staleUnmountFailure) {
+  if (state === "idle" || (state === "succeeded" && !safe)
+      || (state === "failed" && exportState.identity && !sameDevice)) {
     renderUsbStatus(usb);
     return;
   }
 
-  statusPanel.className = `export-panel export-status export-status--${state}`;
+  statusPanel.className = `export-panel export-status export-status--${state === "pending" ? "running" : state}`;
   usbStatus.hidden = true;
   statusDetail.hidden = false;
-  if (state === "running") {
-    statusTitle.textContent = "データを書き出しています…";
+  if (state === "running" || state === "pending") {
+    statusTitle.textContent = state === "pending" ? "書き出しの受付を確認しています…" : "データを書き出しています…";
     statusDetail.textContent = "USBメモリを取り外さないでください";
   } else if (state === "succeeded") {
     statusTitle.textContent = "書き出しが完了しました";
     statusDetail.textContent = "USBメモリを取り外せます";
   } else if (exportState?.error_code === "unmount_failed") {
     statusTitle.textContent = "USBメモリを安全に取り外せません";
-    statusDetail.textContent = "まだ取り外さないでください";
+    statusDetail.textContent = "書き出しは完了しました。まだ取り外さないでください";
   } else {
     statusTitle.textContent = USB_MESSAGES[exportState?.error_code] || "書き出しに失敗しました";
     statusDetail.textContent = "必要に応じてもう一度お試しください";
@@ -129,8 +144,8 @@ function renderExportState(exportState, usb) {
 }
 
 function updateControls() {
-  const running = lastExport?.state === "running";
-  const usbAvailable = ["available", "mounted"].includes(lastUsb?.state) && Boolean(lastUsb?.identity);
+  const running = ["running", "pending"].includes(lastExport.state);
+  const usbAvailable = nextRequestId !== null && ["available", "mounted"].includes(lastUsb?.state) && Boolean(lastUsb?.identity);
   const unsafeToRemove = isUnmountBlocked(lastExport, lastUsb);
   actionButton.disabled = running || !usbAvailable || unsafeToRemove || selectedDatasetNames().length === 0;
 
@@ -189,22 +204,39 @@ function applyPreset(preset) {
 }
 
 async function refresh() {
+  if (refreshing || submitting) return;
+  refreshing = true;
+  const version = refreshVersion;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
   try {
-    const response = await fetch("/api/export/usb/status");
+    const response = await fetch("/api/export/usb/status", {cache: "no-store", signal: controller.signal});
     if (!response.ok) throw new Error("status request failed");
     const status = await response.json();
-    lastUsb = status.usb || { state: "not_present" };
-    lastExport = status.export || { state: "idle" };
-    renderUsbStatus(lastUsb);
-    renderExportState(lastExport, lastUsb);
-    updateControls();
+    if (version !== refreshVersion) return;
+    if (!Number.isSafeInteger(status.request_id) || !Number.isSafeInteger(status.closed_through)
+        || status.request_id <= status.closed_through || !status.export?.state) {
+      throw new Error("missing USB request window");
+    }
+    // An idle snapshot may have overtaken the POST while it waited for the lock.
+    if (lastExport.state === "pending" && status.closed_through < submittedId) return;
+    nextRequestId = status.request_id;
+    lastUsb = status.usb || { state: "error" };
+    lastExport = status.export;
+    if (lastExport.state === "succeeded" && submittedId !== null && lastExport.request_id !== submittedId) {
+      lastExport = { state: "idle" };
+    }
   } catch (_) {
-    lastUsb = { state: "not_present" };
-    lastExport = { state: "failed", error_code: "export_failed" };
-    renderUsbStatus(lastUsb);
-    renderExportState(lastExport, lastUsb);
-    updateControls();
+    if (version !== refreshVersion) return;
+    nextRequestId = null;
+    lastUsb = { state: "error" };
+    if (lastExport.state !== "pending") lastExport = { state: "idle" };
+  } finally {
+    clearTimeout(timer);
+    refreshing = false;
   }
+  renderExportState(lastExport, lastUsb);
+  updateControls();
 }
 
 document.querySelectorAll("[data-date-target]").forEach((button) => {
@@ -248,27 +280,41 @@ calendarGrid.addEventListener("click", (event) => {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const selected = selectedDatasetNames();
-  if (!selected.length || actionButton.disabled) return;
+  if (!selected.length || actionButton.disabled || nextRequestId === null) return;
+  submitting = true;
+  refreshVersion += 1;
+  submittedId = nextRequestId;
+  nextRequestId = null;
   lastExport = { state: "running" };
   renderExportState(lastExport, lastUsb);
   updateControls();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const response = await fetch("/api/export/usb", {
       method: "POST",
+      signal: controller.signal,
       headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ from: selectedFrom, to: selectedTo, datasets: selected, expected_identity: lastUsb.identity }),
+      body: JSON.stringify({ from: selectedFrom, to: selectedTo, datasets: selected,
+        expected_identity: lastUsb.identity, request_id: submittedId }),
     });
-    if (!response.ok) {
-      let detail;
-      try { detail = await response.json(); } catch (_) { detail = null; }
-      throw new Error(response.status === 409 && detail?.detail === "usb_changed" ? "usb_changed" : "export_failed");
+    if (response.status >= 400 && response.status < 500 && response.status !== 408) {
+      const detail = await response.json().catch(() => null);
+      const code = response.status === 409 && ["usb_changed", "request_expired", "unmount_failed"].includes(detail?.detail)
+        ? detail.detail : "export_failed";
+      lastExport = { state: "failed", error_code: code, identity: lastUsb.identity };
+      return;
     }
-    await refresh();
-  } catch (error) {
-    lastExport = { state: "failed", error_code: error?.message === "usb_changed" ? "usb_changed" : "export_failed" };
+    if (!response.ok) lastExport = { state: "pending" };
+  } catch (_) {
+    lastExport = { state: "pending" };
+  } finally {
+    clearTimeout(timer);
+    submitting = false;
     renderExportState(lastExport, lastUsb);
     updateControls();
   }
+  await refresh();
 });
 
 renderDatasets();
