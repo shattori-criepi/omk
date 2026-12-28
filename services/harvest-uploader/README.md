@@ -27,7 +27,7 @@ SEN66はMQTT topicのLogical ID（1〜48文字の英数字、`-`、`_`）をfiel
 
 `time`は区間開始時刻（例: `2026-08-05T10:34:00+09:00`）です。温湿度・空気質・各瞬時電力は有効サンプルの平均、積算買売電量とSOCは区間末の最新値です。欠測フィールドはJSONから省略し、全項目欠測の区間は送信しません。開いた1分区間はメモリだけに保持するため、再起動時には意図的に破棄されます。
 
-`environment` は汎用のセンサ入力です。許可された `sensor_id`（英数字、`-`、`_`）ごとに、`<sensor_id>_temperature_c`、`<sensor_id>_relative_humidity_percent`、`<sensor_id>_co2_ppm` を生成し、存在する各項目を1分平均で送信します。これらはSEN66のLogical IDベースfieldと独立して共存します。
+`environment` は汎用のセンサ入力です。許可された `sensor_id`（英数字、`-`、`_`）ごとに、`<sensor_id>_temperature_c`、`<sensor_id>_relative_humidity_percent`、`<sensor_id>_co2_ppm` を生成し、存在する各項目を1分平均で送信します。SEN66と同じIDの共通項目は同じフィールドに集約されるため、BLE Sensor Managerが登録・ID変更時に重複を防ぎます。既存の重複は[機器管理で解消](../../docs/user/ble-sensor-setup.md#登録内容を変更削除する)してください。
 
 `motion` は `<sensor_id>_motion_state` をその1分の最大値として送信します（0=その分に検知なし、1=一度以上検知）。`contact` は開閉回数を保存せず、状態変化が一度でもあれば `<sensor_id>_contact_changed` を1、最後に観測した状態を `<sensor_id>_contact_state` として送信します（0=閉、1=開）。分境界をまたぐ状態変化は次の分の変化として扱い、再起動後の最初の観測は変化に数えません。
 

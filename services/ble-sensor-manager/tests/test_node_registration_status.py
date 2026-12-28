@@ -4,6 +4,7 @@ import json
 import pytest
 
 from omk_ble import main as ble_main
+from omk_ble.models import RegisteredSensor
 from omk_ble.node_registry import NodeRegistry
 from omk_ble.registry import SensorRegistry
 from omk_ble.service import BleManager
@@ -112,6 +113,14 @@ def test_status_cannot_take_another_nodes_assigned_or_pending_id(manager, owner_
     before = manager.node_registry.list()
     status(manager, logical_id="sen66-001")
     assert manager.node_registry.list() == before
+
+
+def test_legacy_status_and_ack_cannot_take_ble_sensor_id(manager):
+    manager.registry.register(RegisteredSensor("switchbot:020000000040", "th-001", "environment",
+                                               "switchbot", "temperature_humidity_sensor", "", "室内"))
+    status(manager, logical_id="th-001")
+    ack(manager, "th-001")
+    assert not manager.node_registry.list()
 
 
 def test_duplicate_status_on_fresh_registry_does_not_register_second_node(manager):

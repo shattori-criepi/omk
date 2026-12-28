@@ -1947,6 +1947,8 @@ global.fetch = async () => ({ok: true, json: async () => ({sensors: [], nodes: [
 vm.runInThisContext(fs.readFileSync(process.argv[1], "utf8"));
 usbCandidatesInitialized = true;
 const provisioned = nodeCard({node_id: "112233445566", registration_state: "provisioned", capabilities: ["ble_scan"], attached_sensors: ["SEN66"]});
+const sensor = {sensor_id: "th-001", latest: {received_at: "2026-12-02T00:00:05.123+09:00", rssi: -43}};
+const conflict = registeredCard({...sensor, logical_id_conflict: true});
 const requested = nodeCard({node_id: "112233445566", registration_state: "provisioned", request_state: "request_sent", capabilities: ["ble_scan"], attached_sensors: ["SEN66"]});
 const registeredMarkup = nodeCard({node_id: "112233445566", registration_state: "registered", logical_id: "sen66-001", capabilities: ["ble_scan", "sen66"], attached_sensors: ["SEN66"], relay_active: true, online: true});
 const relayMarkup = nodeCard({node_id: "9af9509eb8b6", registration_state: "provisioned", capabilities: ["ble_scan", "sen66"], connected_sensors: [], attached_sensors: [], relay_active: true, online: true});
@@ -1958,6 +1960,8 @@ usbCandidatesByNodeId.set("9af9509eb8b8", {node_id: "9af9509eb8b8", kind: "uncon
 const unconfirmedMarkup = nodeCard({node_id: "9af9509eb8b8", registration_state: "registered", logical_id: "old-sen66", connected_sensors: ["SEN66"], online: false});
   console.log(JSON.stringify({
   string: formatApiError("bad request"),
+  conflict: conflict.includes("Logical IDと重複") && conflict.includes("編集") && !registeredCard(sensor).includes("Logical IDと重複"),
+  received: conflict.includes("最終受信: 2026-12-02T00:00:05.123+09:00"),
   object: formatApiError({loc: ["body", "logical_id"], msg: "invalid value"}),
   list: formatApiError([{loc: ["body", "logical_id"], msg: "invalid value"}]),
   provisioned: provisioned.includes("Logical IDを登録") && provisioned.includes("SEN66（検出情報あり）") && !provisioned.includes('<input class="node-logical-id"'),
@@ -1973,6 +1977,8 @@ const unconfirmedMarkup = nodeCard({node_id: "9af9509eb8b8", registration_state:
     completed = subprocess.run(["node", "-e", harness, str(javascript_path)], check=True, capture_output=True, text=True)
     assert json.loads(completed.stdout) == {
         "string": "bad request",
+        "conflict": True,
+        "received": True,
         "object": "logical_id: invalid value",
         "list": "logical_id: invalid value",
         "provisioned": True,

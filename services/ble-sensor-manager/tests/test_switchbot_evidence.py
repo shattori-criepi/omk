@@ -1,5 +1,6 @@
 """Synthetic identities; layout variants are separate from address substitution."""
 import json
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -255,16 +256,16 @@ class Publisher:
         self.messages.append((topic, json.loads(payload)))
 
 
-def test_contact_timeout_with_short_manufacturer_publishes_from_callback(tmp_path, monkeypatch):
+def test_contact_timeout_with_short_manufacturer_publishes_from_callback(tmp_path):
     registry = SensorRegistry(tmp_path / "sensors.json")
     registry.register(RegisteredSensor(
         "switchbot:" + IDENTITY, "contact-001", "contact", "switchbot", "contact_sensor", "", "ドア",
     ))
     publisher = Publisher()
     clock = 0.0
-    received_at = NOW
-    manager = BleManager(registry, publisher, monotonic_provider=lambda: clock)
-    monkeypatch.setattr("omk_ble.service.now_iso", lambda: received_at)
+    start = datetime.fromisoformat("2026-09-10T00:00:00.123+00:00")
+    manager = BleManager(registry, publisher, monotonic_provider=lambda: clock,
+                         now_provider=lambda: start + timedelta(seconds=clock))
 
     # pySwitchbot tests/test_adv_parser.py::test_parse_advertisement_data_contact.
     # The six-byte identity is replaced by the synthetic test address.
@@ -273,19 +274,17 @@ def test_contact_timeout_with_short_manufacturer_publishes_from_callback(tmp_pat
     advertisement = SimpleNamespace(rssi=-50, manufacturer_data=manufacturer_data, service_data=service_data)
 
     topic = "omk/contact-001/contact"
-    initial = {"device_id": "contact-001", "measured_at": NOW, "contact_state": 1, "source": "direct"}
+    initial = {"device_id": "contact-001", "measured_at": "2026-09-10T09:00:00.123+09:00", "contact_state": 1, "source": "direct"}
     manager._on_detection(device, advertisement)
     assert publisher.messages == [(topic, initial)]
 
     clock = 9.0
-    received_at = "2026-09-10T00:00:09+00:00"
     manager._on_detection(device, advertisement)
     assert publisher.messages == [(topic, initial)]
 
     clock = 10.0
-    received_at = "2026-09-10T00:00:10+00:00"
     manager._on_detection(device, advertisement)
-    assert publisher.messages == [(topic, initial), (topic, {**initial, "measured_at": received_at})]
+    assert publisher.messages == [(topic, initial), (topic, {**initial, "measured_at": "2026-09-10T09:00:10.123+09:00"})]
 
 
 def relay_json(md, sd):
@@ -329,15 +328,15 @@ def test_th_001_relay_with_nonmatching_meter_marker(tmp_path, version, service):
 
 @pytest.mark.parametrize("kind,model,tail,service,values", CASES)
 @pytest.mark.parametrize("registered", [True, False])
-def test_direct_and_relay_share_model_values_and_physical_identity(tmp_path, monkeypatch, kind, model, tail, service, values, registered):
+def test_direct_and_relay_share_model_values_and_physical_identity(tmp_path, kind, model, tail, service, values, registered):
     md, sd = fields(tail, service)
     registry = SensorRegistry(tmp_path / "sensors.json")
     expected = packet(tail, service, model if registered else None)
     if registered:
         registry.register(RegisteredSensor("switchbot:" + IDENTITY, "test-sensor", expected.sensor_type, "switchbot", model, "", "Test"))
-    monkeypatch.setattr("omk_ble.service.now_iso", lambda: NOW)
     direct_publisher, relay_publisher = Publisher(), Publisher()
-    direct, relay = BleManager(registry, direct_publisher), BleManager(registry, relay_publisher)
+    direct = BleManager(registry, direct_publisher, now_provider=lambda: datetime.fromisoformat(NOW))
+    relay = BleManager(registry, relay_publisher, now_provider=lambda: datetime.fromisoformat(NOW))
     direct.scanning = True
     direct._on_detection(SimpleNamespace(address=ADDRESS), SimpleNamespace(rssi=-50, manufacturer_data=md, service_data=sd))
     raw = relay_json(md, sd)
@@ -350,6 +349,8 @@ def test_direct_and_relay_share_model_values_and_physical_identity(tmp_path, mon
         assert observed.model == model and observed.values == values
         assert direct_publisher.messages[0][1]["source"] == "direct"
         assert relay_publisher.messages[0][1]["source"] == "relay"
+        for publisher in (direct_publisher, relay_publisher):
+            assert publisher.messages[0][1]["measured_at"] == "2026-09-10T09:00:00.000+09:00"
         assert direct.registered_list()[0]["latest"]["values"] == values
         for key, value in values.items():
             assert direct_publisher.messages[0][1][key] == relay_publisher.messages[0][1][key] == value
@@ -386,13 +387,12 @@ def test_relay_length_limit_rejects_instead_of_truncating():
     assert BleManager._parse_relay_observation(raw, NODE) is None
 
 
-def test_conflicting_registration_does_not_publish_or_display_values_as_old_model(tmp_path, monkeypatch):
+def test_conflicting_registration_does_not_publish_or_display_values_as_old_model(tmp_path):
     registry = SensorRegistry(tmp_path / "sensors.json")
     registry.register(RegisteredSensor("switchbot:" + IDENTITY, "test-sensor", "environment", "switchbot", "waterproof_sensor", "", "Test"))
     before = registry.path.read_bytes()
     publisher = Publisher()
-    manager = BleManager(registry, publisher)
-    monkeypatch.setattr("omk_ble.service.now_iso", lambda: NOW)
+    manager = BleManager(registry, publisher, now_provider=lambda: datetime.fromisoformat(NOW))
     md, sd = fields("7f8010960000", "6a0064")
     manager._on_detection(SimpleNamespace(address=ADDRESS), SimpleNamespace(rssi=-50, manufacturer_data=md, service_data=sd))
     manager.handle_relay_mqtt(f"omk-relay/{NODE}/ble/raw", json.dumps(relay_json(md, sd)).encode())

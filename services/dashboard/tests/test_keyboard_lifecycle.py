@@ -41,7 +41,7 @@ def test_logical_keyboard_asset_versions():
     for asset, version in {
         "display.css": "20261006-atom-confirmation-2",
         "software_keyboard.js": "20260918-sensor-keyboard-1",
-        "admin.js": "20261224-usb-update-1",
+        "admin.js": "20261228-sensor-id-1",
     }.items():
         assert re.search(re.escape(asset) + r"'\) }}\?v=" + version + r'"', template)
 

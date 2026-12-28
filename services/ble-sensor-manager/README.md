@@ -10,7 +10,9 @@ Pi上で`scripts/setup-ble-sensor-manager.sh`を実行すると、virtualenvの�
 
 Nodeの初回Wi-Fi設定はBLE Sensor Managerでは行わない。一般利用者はNodeをGatewayへUSB接続し、[Dashboardのセットアップ](../../docs/user/esp32-node-setup.md)でsystem-managerにprebuilt書込みとWi-Fi設定を要求する。通常firmware導入済みNodeへの開発用Wi-Fi設定には`python3 scripts/provision_omk_node_via_usb.py`も利用できる。USB transportはNode IDを取得し、credential保存・software reboot・MQTT registration statusまでを確認する。通常のBLE scan、SwitchBot relay、MQTT Node registrationはこの操作から独立して継続する。
 
-Nodeの`node_id`はeFuse由来の物理IDであり、`logical_id`はSEN66の測定トピック`omk/<logical_id>/sen66`に使う論理IDである。現行のNative MeshではGatewayがこのトピックへpublishする。`logical_id`は全Nodeで一意でなければならず、Gatewayは重複した登録要求・ACK・registration statusを拒否する。BLE relay専用Nodeはrelay topicに`node_id`を使うため、`logical_id`を登録する必要はない。
+Nodeの`node_id`はeFuse由来の物理IDであり、`logical_id`はSEN66の測定トピック`omk/<logical_id>/sen66`に使う論理IDである。現行のNative MeshではGatewayがこのトピックへpublishする。Gatewayは登録要求とNodeの状態通知・ACKを処理する際、他Nodeや登録済みBLEセンサと重複するIDの新規割当を拒否する。BLE relay専用Nodeはrelay topicに`node_id`を使うため、`logical_id`を登録する必要はない。
+
+NodeのLogical IDとBLEの`sensor_id`は同じ登録ロックの下で照合・保存する。無効なBLEセンサもIDを保持し、BLEの自動提案・登録・ID変更ではNodeの適用済みID、未適用の要求ID、解除・変更の確認待ちで予約中のIDを除外する。既存の重複は自動変更せず、`GET /api/sensors`で該当するBLEセンサに`logical_id_conflict: true`を付けて機器管理に警告を表示する。
 
 新品Gatewayでも、NodeがMQTT接続時に送るretained `registration/status`の`logical_id`から登録情報を復元する。Node自身のNVSを情報源とし、以前のGateway registryやACKは不要。IDのない旧firmwareのregistered statusも受理し、既存のLogical IDを保持する。`provisioned` statusは従来どおり登録を解除する。payloadと互換性の詳細は[MQTT仕様](../../docs/developer/data-and-mqtt.md#payload)を参照。
 
@@ -30,7 +32,7 @@ Native Meshの非Rootは有効登録一覧で中継対象を絞り、manufacture
 omk-relay/<relay_node_id>/ble/raw
 ```
 
-このサービスが内部topicを購読し、registryで`device_key`に対応するセンサを特定します。登録済みで`enabled=true`のenvironment、motion、contact、powerだけを通常topicへ`source: "relay"`と`relay_node_id`付きでpublishします。`measured_at`はバッチの場合、Gateway受信時刻から各行の`age_ms`を引いた値です。未登録機器の自動登録は行いません。
+このサービスが内部topicを購読し、registryで`device_key`に対応するセンサを特定します。登録済みで`enabled=true`のenvironment、motion、contact、powerだけを通常topicへ`source: "relay"`と`relay_node_id`付きでpublishします。通常topicの`measured_at`は直接受信・単件中継・バッチ中継ともJST（`+09:00`）でミリ秒まで出力します。バッチではGateway受信時刻から各行の`age_ms`を引きます。未登録機器の自動登録は行いません。
 
 direct BLEも同じ通常のsensor topicへ`source: "direct"`でpublishします。Gatewayは有効なdirect observationを受信してから30秒未満のrelayを抑止し、direct復帰時は同値でも最初のdirectを即時publishします。経路の冗長化とJSONL/Harvestでの重複排除は[`docs/decisions/ble-direct-relay-route-selection.md`](../../docs/decisions/ble-direct-relay-route-selection.md)を参照してください。
 
@@ -54,7 +56,7 @@ OMKでは製品名と内部modelを分離しています。SwitchBot Meterおよ
 
 ## 登録の削除と交換
 
-管理画面の`/admin/sensors`では、編集画面から登録済みBLEセンサを`device_key`単位で登録解除できます。この操作はregistryの登録情報だけを削除し、JSONL、Parquet、Harvest retry queue、SORACOM Harvest Data、MQTTの過去履歴には一切触れません。削除された`sensor_id`は空くため、故障交換時は旧センサを削除し、セットアップモードで発見した新品へ同じ`sensor_id`を再使用できます。
+管理画面の`/admin/sensors`では、編集画面から登録済みBLEセンサを`device_key`単位で登録解除できます。この操作はregistryの登録情報だけを削除し、JSONL、Parquet、Harvest retry queue、SORACOM Harvest Data、MQTTの過去履歴には一切触れません。Nodeが使用・予約していないIDなら、故障交換時は旧センサを削除し、セットアップモードで発見した新品へ同じ`sensor_id`を再使用できます。
 
 `enabled=false`は一時的な停止であり、registryと`sensor_id`の占有を維持し、通常topicへのpublishを止めます。directでは受信によりruntime stateが更新されますが、無効なセンサのrelayは採用しません。一方、削除後はregistryから完全に外れ、以後MQTT publishしません。Gatewayが直接受信し、登録可能な機種と判定できれば、未登録candidateとして再び表示され、セットアップから再登録できます。
 

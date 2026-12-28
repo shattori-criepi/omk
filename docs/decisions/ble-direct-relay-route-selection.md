@@ -71,7 +71,7 @@ omk-relay/<relay_node_id>/ble/raw
 
 GatewayのBLE Sensor Managerは既存registryで`device_key`に対応するsensorを特定する。登録済みかつenabledなenvironment、motion、contact、power sensorを、それぞれの通常topicへ再publishする。バッチ内では`age_ms`の大きい順に処理する。人感・在不在・開閉では、中継Nodeに関係なく直前に採用した中継観測より推定観測時刻が古い状態を破棄する。directの優先判定と機器の鮮度判定には受信時刻を使う。[通常トピックへの配信と保存・集約](../developer/data-and-mqtt.md#bleセンサ)を参照。
 
-上のバッチを2026年12月1日12時00分05秒（JST）に受信し、`switchbot:020000000001`を`th-001`に対応付けた例を示す。`age_ms`が9,000なので、推定観測時刻は9秒前の11時59分56秒（JST）となる。現行のバッチ中継では、同じ時刻を02時59分56秒（UTC）として`measured_at`に出力する。
+上のバッチを2026年12月1日12時00分05秒（JST）に受信し、`switchbot:020000000001`を`th-001`に対応付けた例を示す。`age_ms`が9,000なので、推定観測時刻は9秒前の11時59分56秒（JST）となる。機器管理の「最終受信」は補正前の12時00分05秒を示す。
 
 ```text
 omk/th-001/environment
@@ -80,7 +80,7 @@ omk/th-001/environment
 ```json
 {
   "device_id": "th-001",
-  "measured_at": "2026-12-01T02:59:56.000+00:00",
+  "measured_at": "2026-12-01T11:59:56.000+09:00",
   "quality": "normal",
   "temperature_c": 24.6,
   "relative_humidity_percent": 56,

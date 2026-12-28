@@ -65,7 +65,7 @@ Nodeは約10秒ごとにSEN66を読み出す。Logical IDがある場合、初�
 {"protocol_version":2,"node_id":"112233445566","boot_id":"0123456789abcdef","revision":7,"seq":11,"meta":{"boot_id":"0123456789abcdef","seq":11,"enqueue_seq":6},"device_id":"sen66-001","uptime_ms":123456,"pm1_0_ug_m3":4.1,"pm2_5_ug_m3":6.8,"pm4_0_ug_m3":8.2,"pm10_0_ug_m3":10.5,"relative_humidity_percent":48.2,"temperature_celsius":25.3,"voc_index":92.0,"nox_index":null,"co2_ppm":612.0}
 ```
 
-`harvest-uploader`はSEN66のtopic中のLogical IDをHarvest field prefixに使う。たとえば`omk/sen66-001/sen66`は`sen66-001_temperature_c`と`sen66-001_co2_ppm`を生成し、`omk/sen66-002/sen66`は別の`sen66-002_temperature_c`と`sen66-002_co2_ppm`を生成する。SEN66のLogical IDとBLEセンサの`sensor_id`には異なる値を使う。現行実装では、同じIDを使うと温度・湿度・CO₂濃度の共通項目が同じフィールドに集約され、1分平均に両機器の値が混ざる。
+`harvest-uploader`はSEN66のtopic中のLogical IDをHarvest field prefixに使う。たとえば`omk/sen66-001/sen66`は`sen66-001_temperature_c`と`sen66-001_co2_ppm`を生成し、`omk/sen66-002/sen66`は別の`sen66-002_temperature_c`と`sen66-002_co2_ppm`を生成する。更新前からSEN66のLogical IDとBLEセンサの`sensor_id`が重複している場合、IDを変更するまで温度・湿度・CO₂濃度の共通項目は同じフィールドの1分平均に混在し得る。
 
 Nodeの測定payloadには、従来の値に加えて`protocol_version:2`、`node_id`、`revision`、16桁hexの`boot_id`、種別ごとの`seq`を付ける。SEN66の`seq`と`meta.seq`は読み出し成功ごと、`meta.enqueue_seq`はキューへの引き渡し成功ごとに進む。`seq`の飛びだけでは通信欠損と判定できない。Gatewayの可用性管理は重複・既知の旧boot・逆順の受信で鮮度を延長しない。collectorのJSONL保存にexactly-onceや全経路の並べ替えを追加するものではない。
 
@@ -75,11 +75,11 @@ Nodeは30秒ごとと登録変更時に、登録状態をRootへ送る。Rootは
 {"protocol_version":2,"node_id":"112233445566","revision":7,"registration_state":"registered","logical_id":"sen66-001","capabilities":3,"connected_sensors":["sen66"],"boot_id":"0123456789abcdef","seq":12,"uptime_s":360}
 ```
 
-新しいGatewayはこの状態から適用済みIDを取り込める。Gatewayに保存済みの解除・変更要求がある場合は希望状態を優先して再同期し、古いretained状態で登録を復活させない。IDは1〜48文字のASCII英数字・`-`・`_`、他Nodeとの重複は拒否する。
+新しいGatewayはこの状態から適用済みIDを取り込める。Gatewayに保存済みの解除・変更要求がある場合は希望状態を優先して再同期し、古いretained状態で登録を復活させない。IDは1〜48文字のASCII英数字・`-`・`_`、他NodeのLogical IDや登録済みBLEセンサの`sensor_id`と重複する新規登録・ID変更は拒否する。
 
 登録設定は`{"protocol_version":2,"revision":8,"logical_id":"sen66-002"}`、解除は同じ形式で`logical_id:null`。Gatewayは希望状態を永続化してからretained QoS 1で送り、未完了設定を5秒周期で再送する。NodeはNVSへ適用した実際のrevisionとIDを`registration/ack`で返し、`result`は`applied`または`rejected`。ACK消失時は次回状態通知からも適用完了を確認できる。変更なしの再接続でACKは作らない。適用済み解除のretained config/ackは消去するが、GatewayとNodeの解除revisionは保持する。
 
-解除・変更の適用確認までは旧IDと途中の未確認要求IDを予約し、別Nodeへの割当を拒否する。設定再送はBroker接続中だけ行い、Paho標準キューを64件に制限する。送信中の要求と5秒以内の同revision要求は重複enqueueしない。再接続時は保存済みの最新希望状態から再送する。
+解除・変更の適用確認までは旧IDと途中の未確認要求IDを予約し、別NodeやBLEセンサへの割当を拒否する。設定再送はBroker接続中だけ行い、Paho標準キューを64件に制限する。送信中の要求と5秒以内の同revision要求は重複enqueueしない。再接続時は保存済みの最新希望状態から再送する。
 
 この登録形式はNative Mesh用である。Gatewayは旧配布版の登録v1と直接送信するSEN66も扱う。USB provisioning v2とDiscovery BLE v1は引き続き利用する。
 
@@ -123,7 +123,7 @@ rawはcollectorとuploaderの購読範囲外である。両者は通常topicで�
 
 directの`measured_at`はGatewayのBLE callback時刻、旧単件relayではraw受信時刻である。バッチでは`measured_at = Gatewayのraw受信時刻 − age_ms`とする。`age_ms`はNodeでの観測からバッチ作成までの経過時間（0〜30,000ミリ秒）である。通信遅延は補正しない。機器管理用の受信時刻はこの補正前の時刻で、JSONLの`received_at`はcollectorが通常topicを受けた時刻である。分境界では、Parquetの観測時刻とHarvestの集約対象の分が異なることがある。
 
-現行の標準構成では、`measured_at`をdirect・旧単件relayではJST（`+09:00`）、[バッチ中継](../decisions/ble-direct-relay-route-selection.md#gatewayでのsensor特定とrelay入力)ではUTC（`+00:00`）で出力する。時刻を比較するときはオフセットを考慮する。
+BLEの通常MQTTトピックの`measured_at`は、direct・旧単件relay・[バッチ中継](../decisions/ble-direct-relay-route-selection.md#gatewayでのsensor特定とrelay入力)のすべてでミリ秒付きのISO 8601形式（JST、`+09:00`）とする。更新前のバッチ中継にはUTC（`+00:00`）の記録があるため、比較には各時刻のオフセットを使う。
 
 通常の`omk/<sensor_id>/`配下のpayloadには`source`（`direct`または`relay`）を付け、relayに限り`relay_node_id`を加える。`quality: "normal"`はenvironmentとpowerだけに付ける。
 

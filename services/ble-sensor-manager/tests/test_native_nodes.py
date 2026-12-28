@@ -1,11 +1,15 @@
 """Native Mesh control converges after loss/reordering without proxy MQTT sessions."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from omk_ble import main as ble_main
+from omk_ble.models import DecodedAdvertisement
 from omk_ble.node_registry import NodeRegistry
 from omk_ble.registry import SensorRegistry
 from omk_ble.service import BleManager
@@ -359,6 +363,130 @@ def measurements(manager):
             if topic.startswith("omk/") and topic.endswith("/sen66")]
 
 
+@pytest.fixture
+def meter(manager):
+    candidate = DecodedAdvertisement("switchbot:020000000040", "switchbot", "temperature_humidity_sensor",
+                                     "environment", -40, manager.clock[0].isoformat(),
+                                     {"temperature_c": 30, "relative_humidity_percent": 50})
+    manager.scanning = True
+    manager.record_advertisement(candidate)
+    return ble_main.RegisterRequest(device_key=candidate.device_key, sensor_id="th-001", display_name="温湿度計")
+
+
+def test_sensor_id_checks_current_pending_and_reserved_node_names(manager, meter, monkeypatch):
+    monkeypatch.setattr(ble_main, "manager", manager)
+    report(manager, logical_id="th-001")
+    manager.request_node_registration(NODE, "th-002")
+    manager.request_node_registration(NODE, "th-003")
+    assert manager.suggested_sensor_id(meter.device_key) == "th-004"
+    for name in ("th-001", "th-002", "th-003"):
+        with pytest.raises(HTTPException) as error:
+            ble_main.register(meter.model_copy(update={"sensor_id": name}))
+        assert error.value.status_code == 400 and "Logical ID" in error.value.detail
+    assert not manager.registry.list()
+    manager.remove_node_registration(NODE)
+    assert manager.suggested_sensor_id(meter.device_key) == "th-004"
+    report(manager, kind="registration/ack", revision=4, logical_id=None, result="applied")
+    assert manager.suggested_sensor_id(meter.device_key) == "th-001"
+
+
+def test_sensor_and_node_renames_reject_other_registry_but_allow_measurements(manager, meter, monkeypatch):
+    monkeypatch.setattr(ble_main, "manager", manager)
+    ble_main.register(meter)
+    report(manager, logical_id=None)
+
+    def reject_node_id():
+        before = manager.node_registry.list(), configs(manager)
+        with pytest.raises(HTTPException) as error:
+            ble_main.register_node(NODE, ble_main.NodeRegistrationRequest(logical_id=meter.sensor_id))
+        assert error.value.status_code == 400 and "BLEセンサ" in error.value.detail
+        assert (manager.node_registry.list(), configs(manager)) == before
+
+    reject_node_id()
+    manager.request_node_registration(NODE, "sen66-001")
+    report(manager, kind="registration/ack", logical_id="sen66-001", revision=2, result="applied")
+    reject_node_id()
+    update = ble_main.UpdateSensorRequest(sensor_id="sen66-001", display_name="寝室", enabled=True)
+    with pytest.raises(HTTPException) as error:
+        ble_main.update_sensor(meter.device_key, update)
+    assert error.value.status_code == 400 and "Logical ID" in error.value.detail
+    assert manager.registry.list()[0].sensor_id == meter.sensor_id
+    manager.record_advertisement(manager.observations[meter.device_key])
+    sen66(manager, revision=2)
+    assert [(topic, payload["device_id"]) for topic, payload, _ in manager._mqtt.messages
+            if topic.endswith(("/sen66", "/environment"))] == [
+        ("omk/th-001/environment", "th-001"), ("omk/sen66-001/sen66", "sen66-001")]
+
+
+@pytest.mark.parametrize("rename_node", [True, False])
+def test_existing_duplicate_warns_and_can_be_resolved(manager, meter, rename_node):
+    manager.register(meter.model_dump())
+    manager.node_registry.update(NODE, protocol_version=2, revision=1, logical_id=meter.sensor_id,
+                                 registration_state="registered")
+    before = manager.registry.path.read_bytes(), manager.node_registry.path.read_bytes()
+    restarted = BleManager(manager.registry, Publisher(), node_registry=manager.node_registry)
+    restarted.mqtt_nodes_connected()
+    assert restarted.registered_list()[0]["logical_id_conflict"]
+    assert (manager.registry.path.read_bytes(), manager.node_registry.path.read_bytes()) == before
+    report(restarted, kind="status", logical_id=meter.sensor_id)
+    assert restarted.node_registry.list()[NODE]["heartbeat_seq"] == 1
+    edit = {**meter.model_dump(), "display_name": "寝室"}
+    assert restarted.update_registered_sensor(meter.device_key, edit).display_name == "寝室"
+    if rename_node:
+        restarted.request_node_registration(NODE, "sen66-002")
+        report(restarted, revision=2, logical_id="sen66-002")
+    else:
+        restarted.update_registered_sensor(meter.device_key, {**edit, "sensor_id": "th-002"})
+    assert not restarted.registered_list()[0].get("logical_id_conflict")
+
+
+def test_restored_node_cannot_adopt_disabled_ble_sensor_id(manager, meter):
+    manager.register({**meter.model_dump(), "enabled": False})
+    report(manager, logical_id=meter.sensor_id, retain=True)
+    assert NODE not in manager.node_registry.list()
+    report(manager, logical_id=None)
+    with pytest.raises(ValueError, match="BLEセンサ"):
+        manager.request_node_registration(NODE, meter.sensor_id)
+
+
+@pytest.mark.parametrize("field", ["requested_logical_id", "desired_logical_id", "reserved_logical_ids"])
+def test_pending_node_id_blocks_ble_rename(manager, meter, field):
+    manager.register(meter.model_dump())
+    manager.node_registry.update(NODE, **{field: ["th-002"] if field == "reserved_logical_ids" else "th-002"})
+    with pytest.raises(ValueError, match="予約中"):
+        manager.update_registered_sensor(meter.device_key, {**meter.model_dump(), "sensor_id": "th-002"})
+    assert manager.registry.list()[0].sensor_id == meter.sensor_id
+
+
+def test_unreadable_node_registry_keeps_sensor_visible_but_blocks_rename(manager, meter):
+    manager.register(meter.model_dump())
+    manager.node_registry.path.write_text("{broken")
+    assert manager.registered_list()[0]["sensor_id"] == meter.sensor_id
+    with pytest.raises(RuntimeError, match="Cannot read"):
+        manager.update_registered_sensor(meter.device_key, {**meter.model_dump(), "sensor_id": "th-002"})
+    assert manager.registry.list()[0].sensor_id == meter.sensor_id
+
+
+def test_simultaneous_node_and_sensor_requests_have_one_winner(manager, meter):
+    report(manager, logical_id=None)
+    barrier = Barrier(2)
+
+    def attempt(register):
+        barrier.wait(timeout=5)
+        try:
+            register()
+        except ValueError as error:
+            assert "使用中" in str(error)
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        node = pool.submit(attempt, lambda: manager.request_node_registration(NODE, meter.sensor_id))
+        sensor = pool.submit(attempt, lambda: manager.register(meter.model_dump()))
+        assert node.result() != sensor.result()
+    assert bool(manager.registry.list()) != bool(manager.node_registry.list()[NODE].get("requested_logical_id"))
+
+
 def test_reassignment_filters_delayed_root_outbox_before_all_public_subscribers(manager):
     report(manager)
     expected = sen66(manager)
@@ -595,6 +723,7 @@ def test_ble_allowlist_reconciles_from_disk_on_live_heartbeat(manager):
 ])
 def test_batch_state_order_duplicate_peers_age_and_revocation(manager, kind, model, md, sd):
     from omk_ble.models import RegisteredSensor
+    manager.clock[0] = datetime.fromisoformat("2026-12-01T15:00:05.123+00:00")
     key = "020000000040"
     sensor = RegisteredSensor("switchbot:" + key, "test-1", kind, "switchbot", model, "", "", True)
     manager.registry.register(sensor)
@@ -616,8 +745,8 @@ def test_batch_state_order_duplicate_peers_age_and_revocation(manager, kind, mod
     published = manager._mqtt.messages
     assert [p[kind + "_state"] for _, p, _ in published] == [1, 0, 1]
     assert [p["measured_at"] for _, p, _ in published] == [
-        (manager.clock[0]-timedelta(milliseconds=r[2])).isoformat(timespec="milliseconds") for r in rows]
-    assert manager.observations[sensor.device_key].received_at == manager.clock[0].isoformat(timespec="milliseconds")
+        "2026-12-01T23:59:35.123+09:00", "2026-12-01T23:59:55.073+09:00", "2026-12-02T00:00:04.123+09:00"]
+    assert manager.registered_list()[0]["latest"]["received_at"] == "2026-12-02T00:00:05.123+09:00"
     send(NODE, 1)
     manager.clock[0] += timedelta(seconds=3)
     # Older transitions received later from another Node cannot roll back state.
@@ -625,6 +754,7 @@ def test_batch_state_order_duplicate_peers_age_and_revocation(manager, kind, mod
     assert len(published) == 3
 
     send(NODE, 2, [[key, -40, 0, idle, sd]])
+    assert published[-1][1]["measured_at"] == "2026-12-02T00:00:08.123+09:00"
     manager.clock[0] += timedelta(seconds=6)
     # Only B saw open/motion five seconds after A's closed/idle, then closed/idle.
     send(OTHER, 2, [[key, -40, 1000, active, sd], [key, -40, 0, idle, sd]])
@@ -676,8 +806,7 @@ def test_incomplete_or_oversized_ble_list_does_not_interrupt_heartbeat(manager, 
 
 
 def test_switchbot_registration_and_activation_limit(manager, monkeypatch):
-    from fastapi import HTTPException
-    from omk_ble.models import RegisteredSensor, DecodedAdvertisement
+    from omk_ble.models import RegisteredSensor
 
     monkeypatch.setattr(ble_main, "manager", manager)
     sensors = [RegisteredSensor(f"switchbot:{i:012x}", f"th-{i}", "environment", "switchbot",

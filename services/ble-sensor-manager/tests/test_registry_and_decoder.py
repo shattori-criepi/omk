@@ -709,14 +709,13 @@ def test_raw_relay_reuses_decoder_and_updates_registered_sensor(tmp_path: Path, 
         "temperature_humidity_sensor", "", "温湿度計",
     ))
     publisher = _MqttPublisher()
-    started_at = datetime(2026, 8, 20, 10, tzinfo=timezone.utc)
+    started_at = datetime(2026, 8, 20, 10, microsecond=456789, tzinfo=timezone.utc)
     clock = [0.0]
 
     def now() -> datetime:
         return started_at + timedelta(seconds=clock[0])
 
     manager = BleManager(registry, publisher, now_provider=now, monotonic_provider=lambda: clock[0])
-    monkeypatch.setattr("omk_ble.service.now_iso", lambda: now().isoformat())
     monkeypatch.setattr(ble_main, "manager", manager)
     assert ble_main.sensors()["sensors"][0]["status"] == "unreceived"
 
@@ -731,7 +730,7 @@ def test_raw_relay_reuses_decoder_and_updates_registered_sensor(tmp_path: Path, 
 
     relay("09dda0d5a8f2", -42)
     assert publisher.messages == [("omk/th-001/environment", json.dumps({
-        "device_id": "th-001", "measured_at": started_at.isoformat(), "quality": "normal",
+        "device_id": "th-001", "measured_at": "2026-08-20T19:00:00.456+09:00", "quality": "normal",
         "temperature_c": 25.4, "relative_humidity_percent": 44,
         "source": "relay", "relay_node_id": "09dda0d5a8f2",
     }))]
@@ -742,7 +741,7 @@ def test_raw_relay_reuses_decoder_and_updates_registered_sensor(tmp_path: Path, 
     sensor = ble_main.sensors()["sensors"][0]
     assert sensor["online"] is True and sensor["status"] == "normal"
     assert sensor["latest"] == {
-        "received_at": now().isoformat(), "rssi": -50,
+        "received_at": "2026-08-20T19:00:01.456+09:00", "rssi": -50,
         "values": {"temperature_c": 25.4, "relative_humidity_percent": 44},
     }
 

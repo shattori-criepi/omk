@@ -17,10 +17,11 @@ from .models import DecodedAdvertisement, RegisteredSensor, now_iso
 from .native_nodes import NODE_AVAILABLE_SECONDS, NativeNodeControl, native_registration
 from .node_registry import NodeRegistry
 from .omk_node import decode as decode_omk_node
-from .registry import SensorRegistry
+from .registry import RegistryError, SensorRegistry
 from .switchbot import METER_SERVICE_UUID, decode, device_key_for, unconfirmed_model_options, unconfirmed_registration_candidate
 
 LOGGER = logging.getLogger(__name__)
+JST = timezone(timedelta(hours=9))
 ENVIRONMENT_PUBLISH_INTERVAL_SECONDS = 10.0
 STATE_PUBLISH_INTERVAL_SECONDS = 10.0
 POWER_PUBLISH_INTERVAL_SECONDS = 10.0
@@ -80,6 +81,8 @@ class BleManager(NativeNodeControl):
         self._timeout_task: asyncio.Task[None] | None = None
         self._mqtt = mqtt_client
         self._advertisement_lock = Lock()
+        # Both registries share the ID namespace. Take this lock first when
+        # a BLE write also needs the advertisement lock.
         self._node_registration_lock = RLock()
         self._node_control_init()
         self.offline_seconds = int(os.getenv("OMK_BLE_OFFLINE_SECONDS", "900"))
@@ -131,10 +134,10 @@ class BleManager(NativeNodeControl):
 
     def _on_detection(self, device: Any, advertisement: Any) -> None:
         try:
-            received_at = now_iso()
-            decoded = decode_omk_node(advertisement.rssi, advertisement.service_data, received_at, device.address)
+            decoded = decode_omk_node(advertisement.rssi, advertisement.service_data, now_iso(), device.address)
             if decoded is None:
-                decoded = decode(device.address, advertisement.rssi, advertisement.manufacturer_data, advertisement.service_data, received_at,
+                decoded = decode(device.address, advertisement.rssi, advertisement.manufacturer_data,
+                                 advertisement.service_data, self._ble_received_at(),
                                  model_hint=self._registered_model_hint(device.address, advertisement.manufacturer_data))
             if decoded:
                 self.record_advertisement(decoded)
@@ -211,6 +214,35 @@ class BleManager(NativeNodeControl):
                 return node_id
         return None
 
+    def _node_logical_ids(self) -> set[str]:
+        if self.node_registry is None:
+            return set()
+        return {name for node in self.node_registry.list().values() for name in self._reserved_ids(node)}
+
+    def _check_logical_id_against_ble(self, logical_id: str) -> None:
+        if any(sensor.sensor_id == logical_id for sensor in self.registry.list()):
+            raise RegistryError("このIDはBLEセンサのOMK センサIDとして使用中です。別のLogical IDを入力してください。")
+
+    def _conflicts_with_ble(self, current: dict[str, Any], logical_id: str) -> bool:
+        # Existing duplicate registrations must still accept heartbeats and
+        # allow the owner to change or clear the ID.
+        if current.get("logical_id") == logical_id:
+            return False
+        try:
+            self._check_logical_id_against_ble(logical_id)
+        except RegistryError as error:
+            LOGGER.warning("Ignoring Node registration for logical_id=%s: %s", logical_id, error)
+            return True
+        return False
+
+    def _check_sensor_id(self, sensor_id: str, device_key: str | None = None) -> None:
+        if self._logical_id_owner(sensor_id) is None:
+            return
+        if device_key is not None and any(sensor.device_key == device_key and sensor.sensor_id == sensor_id
+                                          for sensor in self.registry.list()):
+            return  # Editing other fields on a pre-existing duplicate.
+        raise RegistryError("このIDはNodeのLogical IDとして使用中または予約中です。別のOMK センサIDを入力してください。")
+
     def request_node_registration(self, node_id: str, logical_id: str) -> dict[str, Any]:
         if not self._node_id_valid(node_id) or not self._logical_id_valid(logical_id):
             raise ValueError("invalid node_id or logical_id")
@@ -223,6 +255,7 @@ class BleManager(NativeNodeControl):
             owner = self._logical_id_owner(logical_id, excluding_node_id=node_id)
             if owner is not None:
                 raise ValueError(f"logical_id is already assigned to node {owner}")
+            self._check_logical_id_against_ble(logical_id)
             if native_registration(current):
                 self._request_native_registration(current, logical_id)
                 return {"node_id": node_id, "logical_id": logical_id, "status": "request_sent"}
@@ -289,6 +322,8 @@ class BleManager(NativeNodeControl):
                             return
                         # A pending edit is still completed only by its ACK.
                         if current.get("requested_logical_id") is None:
+                            if self._conflicts_with_ble(current, logical_id):
+                                return
                             status_values["logical_id"] = logical_id
                     self.node_registry.update(parts[2], **status_values)
             return
@@ -310,6 +345,8 @@ class BleManager(NativeNodeControl):
             if owner is not None:
                 LOGGER.error("Ignoring duplicate OMK Node logical_id=%s from node_id=%s; already assigned to node_id=%s",
                              logical_id, parts[2], owner)
+                return
+            if self._conflicts_with_ble(current, logical_id):
                 return
             self.node_registry.update(parts[2], protocol_version=1, logical_id=logical_id,
                                       registration_state="registered", request_state="registered",
@@ -387,6 +424,9 @@ class BleManager(NativeNodeControl):
                     raise RuntimeError("MQTT publish failed")
         return {"node_id": node_id, "status": "removed"}
 
+    def _ble_received_at(self) -> str:
+        return self._now_provider().astimezone(JST).isoformat(timespec="milliseconds")
+
     def handle_relay_mqtt(self, topic: str, payload: bytes, *, retain: bool = False) -> None:
         """Reconstruct a raw observation and use the normal SwitchBot decoder."""
         if len(payload) > 1024:
@@ -424,7 +464,7 @@ class BleManager(NativeNodeControl):
                 return
             rows = [(0, observation)]
         received_mono = self._monotonic_provider()
-        received = self._now_provider().isoformat(timespec="milliseconds") if batch else now_iso()
+        received = self._ble_received_at()
         # Full native envelopes share boot history with SEN66 and heartbeat.
         # Earlier BLE relays provide only identity and advertisement fields.
         native_envelope = value["protocol_version"] == 2 and "boot_id" in value
@@ -521,9 +561,19 @@ class BleManager(NativeNodeControl):
     def registered_list(self) -> list[dict[str, Any]]:
         """Join immutable registry settings with in-memory latest observations."""
         now = self._now_provider()
+        with self._node_registration_lock:
+            sensors = self.registry.list()
+            try:
+                node_ids = self._node_logical_ids()
+            except RuntimeError:
+                # A broken Node registry must not hide BLE reception or prevent
+                # deletion. Registration and ID changes still fail closed.
+                node_ids = set()
         result = []
-        for sensor in self.registry.list():
+        for sensor in sensors:
             item = sensor.as_dict()
+            if sensor.sensor_id in node_ids:
+                item["logical_id_conflict"] = True
             seen = self.observations.get(sensor.device_key)
             if not seen:
                 item["latest"] = None
@@ -599,7 +649,8 @@ class BleManager(NativeNodeControl):
             vendor=candidate.vendor, model=candidate.model, location=request.get("location", ""),
             display_name=request["display_name"], enabled=bool(request.get("enabled", True)),
         )
-        with self._advertisement_lock:
+        with self._node_registration_lock, self._advertisement_lock:
+            self._check_sensor_id(sensor.sensor_id)
             registered = self.registry.register(sensor)
         self._sync_ble_lists()
         if request.get("confirmed_model"):
@@ -620,7 +671,8 @@ class BleManager(NativeNodeControl):
             "temperature_humidity_sensor": "th", "waterproof_sensor": "th", "co2_sensor": "co2",
             "motion_sensor": "motion", "presence_sensor": "motion", "contact_sensor": "contact", "plug_sensor": "plug",
         }.get(candidate.model, "sensor")
-        used_ids = {sensor.sensor_id for sensor in self.registry.list()}
+        with self._node_registration_lock:
+            used_ids = self._node_logical_ids() | {sensor.sensor_id for sensor in self.registry.list()}
         index = 1
         while f"{prefix}-{index:03d}" in used_ids:
             index += 1
@@ -628,14 +680,15 @@ class BleManager(NativeNodeControl):
 
     def update_registered_sensor(self, device_key: str, request: dict[str, Any]) -> RegisteredSensor:
         """Update logical registry fields; observations remain keyed by device_key."""
-        with self._advertisement_lock:
+        with self._node_registration_lock, self._advertisement_lock:
+            self._check_sensor_id(request["sensor_id"], device_key)
             updated = self.registry.update(device_key, sensor_id=request["sensor_id"],
                 display_name=request["display_name"], location=request["location"], enabled=bool(request["enabled"]))
         self._sync_ble_lists()
         return updated
 
     def delete_registered_sensor(self, device_key: str) -> RegisteredSensor:
-        with self._advertisement_lock:
+        with self._node_registration_lock, self._advertisement_lock:
             removed = self.registry.delete(device_key)
             self._last_relay_state_observed.pop(device_key, None)
         self._sync_ble_lists()

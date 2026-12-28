@@ -116,7 +116,7 @@ class NativeNodeControl:
         # Superseded requests may already be applied on an absent Node. Hold
         # every such name until its latest desired revision is confirmed.
         return sorted(set(node.get("reserved_logical_ids", [])) |
-                      {value for key in ("logical_id", "requested_logical_id")
+                      {value for key in ("logical_id", "requested_logical_id", "desired_logical_id")
                        if (value := node.get(key))})
 
     def _cleanup_revocation(self, node_id: str, revision: int) -> None:
@@ -270,6 +270,8 @@ class NativeNodeControl:
                 return
             if (revision == current.get("revision") and logical_id != current.get("logical_id")
                     and not matches):
+                return
+            if logical_id and self._conflicts_with_ble(current, logical_id):
                 return
             fields = {"protocol_version": 2, "revision": revision,
                       "registration_state": state, **activity}
